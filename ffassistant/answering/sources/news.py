@@ -4,7 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ffassistant.answering.models import ResolvedContext, SourceResult
-from ffassistant.answering.ranking import RANKERS, RankDoc, Ranker
+from ffassistant.answering.ranking import BM25Ranker, RankDoc, Ranker, RecencyRanker
 from ffassistant.config import Config, NewsConfig
 from ffassistant.ingest.models import NewsItem
 from ffassistant.ingest.store import NewsStore
@@ -119,7 +119,13 @@ def news(
             )
             for item in in_window
         ]
-        ranker = RANKERS[news_cfg.ranker](corpus)
+        match news_cfg.ranker:
+            case "recency":
+                ranker: Ranker = RecencyRanker(corpus)
+            case "bm25":
+                ranker = BM25Ranker(corpus)
+            case name:
+                raise ValueError(f"unknown news ranker: {name!r}")
 
         return SourceResult(
             source=source,

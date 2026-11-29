@@ -366,14 +366,17 @@ the `SourceResult` envelope (`source`, `status`, `as_of`, `data`, `error`).
   `status="empty"` only when all three buckets are empty (including missing
   files); `as_of` is the cutoff. Out of scope: the RotoWire id crosswalk.
 
-`answering/ranking.py`: the `Ranker` ABC is constructed once over a corpus
-(`Ranker(corpus)`, any index built in `__init__`) and has one method,
-`rank(query, candidates) -> list[(RankDoc, score)]` in rank order (`RankDoc`:
-`doc_id`, `text`, `published_at`). `RANKERS` maps the `news.ranker` name to the
-class. `news` constructs one ranker per call and uses it for both the team and
-the opponent query, so the index is never rebuilt between queries. Ties go to
-the newer document. `RecencyRanker`: score = publish timestamp, query and
-corpus ignored. `BM25Ranker` (`bm25s`, default lucene BM25, its English
+`answering/ranking/` is a package, one module per ranker. `base.py` holds what
+they share: `RankDoc` (`doc_id`, `text`, `published_at`), the `Ranker` ABC
+(constructed once over a corpus, any index built in `__init__`; one method,
+`rank(query, candidates) -> list[(RankDoc, score)]` in rank order), and
+`ordered` (highest score first, ties to the newer document). The package
+exports `RankDoc`, `Ranker`, `ordered`, and the rankers. `news()` builds the
+ranker `news.ranker` names with a `match` (an unknown name is a news
+`error`). `news` builds one ranker per call and uses it for both the team and the
+opponent query, so the index is never rebuilt between queries.
+`recency.py` `RecencyRanker`: score = publish timestamp, query and corpus
+ignored. `bm25.py` `BM25Ranker` (`bm25s`, default lucene BM25, its English
 stopwords, the PyStemmer English stemmer on both documents and queries): the
 index is built over the whole corpus, i.e. every tagged item in the lookback
 window across all teams, so term weights come from a larger sample than one
@@ -919,7 +922,7 @@ The **body is authoritative** (current state); the log is provenance.
 - [superseded] 2026-11-17 — Rankers are index-once: `RANKERS[name](corpus)` returns a scorer
   that takes `(query, candidates)`, so `news` builds the BM25 index once and
   scores both the team and opponent queries against it.
-- 2026-11-17 — Rankers are a `Ranker` ABC (`RecencyRanker`, `BM25Ranker`)
+- [superseded] 2026-11-17 — Rankers are a `Ranker` ABC (`RecencyRanker`, `BM25Ranker`)
   constructed over the corpus with a `rank(query, candidates)` method, instead
   of a function returning a scorer closure; `RANKERS` maps names to classes.
   Supersedes the scorer-callable entry; the index is still built once per call.
@@ -1047,3 +1050,7 @@ The **body is authoritative** (current state); the log is provenance.
 - 2026-11-29 — Debug output is the `--debug` flag on `python -m ffassistant`,
   not the `DEBUG` env var. Supersedes the env-var parts of the earlier
   `DEBUG` entries.
+- 2026-11-29 — Rankers are one module each in `answering/ranking/`
+  (`base.py`, `recency.py`, `bm25.py`), exported from the package; `news()`
+  builds the one `news.ranker` names with a `match`. No registry or factory;
+  replaces `RANKERS`.

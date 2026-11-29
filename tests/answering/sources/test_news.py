@@ -300,7 +300,7 @@ def test_bm25_index_is_built_once_per_call(monkeypatch):
             built.append(corpus)
             super().__init__(corpus)
 
-    monkeypatch.setitem(news_module.RANKERS, "bm25", CountingBM25)
+    monkeypatch.setattr(news_module, "BM25Ranker", CountingBM25)
     items = [_item("t", title="Rams cornerback injury"), _item("o", title="Cardinals injury")]
     tags = [_tags("t", teams=["LA"]), _tags("o", teams=["ARI"])]
 
@@ -324,3 +324,10 @@ def test_fetched_before_freezes_the_corpus(monkeypatch):
 
     assert [e.doc_id for e in frozen.data.player] == ["early"]
     assert {e.doc_id for e in unfrozen.data.player} == {"early", "late"}
+
+
+def test_unknown_ranker_is_a_news_error():
+    result = _run([_item("t")], [_tags("t", teams=["LA"])], ranker="nope")
+
+    assert result.status == "error"
+    assert "unknown news ranker: 'nope'" in result.error
