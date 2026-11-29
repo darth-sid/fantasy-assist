@@ -2,7 +2,7 @@
 
 from evals.models import LLMJudgment, RunMeta
 from evals.run_store import RunStore, write_samples
-from ffassistant.ingest import store
+from ffassistant.ingest.store import NewsStore
 from ffassistant.ingest.models import NewsItem
 from tests.evals.helpers import NOW, SAMPLES, stub_retrieval
 
@@ -28,5 +28,6 @@ def llm_run(monkeypatch, tmp_path, judgments, judge_model="m"):
     run = tmp_path / "run"
     meta = RunMeta(samples=str(samples), a_config="a.yaml", b_config="b.yaml", judge_model=judge_model)
     RunStore.create(run, meta).append_judgments(judgments)
-    store.append_items(tmp_path / "news", [news_item("a-item"), news_item("b-item")])
+    with NewsStore(tmp_path / "news") as news_store:
+        news_store.add_items([news_item("a-item"), news_item("b-item")])
     return run

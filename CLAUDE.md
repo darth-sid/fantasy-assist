@@ -37,9 +37,8 @@ news items, independent of the other two), `resolution/` (stage 1, prompt ->
 `ffassistant/`.
 
 **Dependency rule:** `answering/` may import `resolution.models` (the
-`ValidatedRequest` handoff type and its parts), and `ingest.store` (read
-functions only: `iter_items`, `iter_tags`) and `ingest.models.NewsItem` /
-`NewsTags`; `resolution/` never
+`ValidatedRequest` handoff type and its parts), and `ingest.store.NewsStore`
+(reads only) and `ingest.models.NewsItem`; `resolution/` never
 imports from `answering/`; `ingest/` imports nothing from `resolution/` or
 `answering/`. There is no shared `contracts.py`; each type lives in the stage
 that owns it.
@@ -140,25 +139,32 @@ every feed in the config's `ingest.feeds` per invocation, then exit. Scheduling 
 (cron/launchd); poll frequency is not in config. It builds the news history that
 retrieval reads. **Dependency rule:** `ingest/` imports nothing from
 `resolution/` or `answering/` (it may use `clients/` and `config`);
-`answering/` may import only `ingest.store`'s read functions (`iter_items`,
-`iter_tags`) and `ingest.models.NewsItem` / `NewsTags`; `resolution/` imports
-nothing from it.
+`answering/` may import only `ingest.store.NewsStore` (reads only) and
+`ingest.models.NewsItem`; `resolution/` imports nothing from it.
 
 - `clients/rss_client.py`: `fetch_feed(url) -> bytes`, raw HTTP only (`requests`,
   20 s timeout, `ffassistant/0.1` User-Agent; non-200 raises).
-- `ingest/store.py` is the only module that touches `data/news/`:
-  `load_doc_ids(news_dir)`, `append_items(news_dir, items)`,
-  `iter_items(news_dir)`, and for tags `iter_tags(news_dir)`,
-  `append_tags(news_dir, tags)`, `replace_tags(news_dir, tags)` (writes a temp file
-  and renames it over `tags.jsonl`, so a failed rebuild never leaves it
-  half-written). `iter_items`/`iter_tags` are retrieval's read interface; a
-  missing file yields nothing. Callers pass the config's `news_dir`.
-  `data/` is gitignored.
-- `ingest/poll.py`: loads stored `doc_id`s, then per feed independently
-  (a failure doesn't stop the others) fetches, parses with `feedparser`
-  (malformed-but-has-entries -> warning and use them; no entries -> logged),
-  builds `NewsItem`s, skips entries with no link and any `doc_id` already
-  stored or seen earlier in the poll, and appends. It first prints `[<fetched_at>]`
+- `ingest/store.py` is the only module that touches the news database,
+  `data/news/news.db` (SQLite, WAL mode so a poll can write while an answer
+  reads; created with its schema on first use). `NewsStore(news_dir)` (also
+  a context manager) exposes general queries that callers compose, not one
+  method per call site: `add_items(items) -> int` (INSERT OR IGNORE on
+  `doc_id`; returns how many were new); `items(*, doc_ids, player, team,
+  tagged, published_from, published_before, fetched_before) -> list[NewsItem]`
+  (every filter optional, ANDed; `player` / `team` = tagged with that gsis_id
+  / abbreviation; `tagged` = whether the tagger has run; times are a
+  half-open `[from, before)` window; newest published first, ties in
+  insertion order); `tags(doc_ids=None) -> list[NewsTags]` (tagged items
+  only); `set_tags(tags)` (replaces each item's tags and marks it tagged);
+  `replace_tags(tags)` (clears all tags and tagged marks, then writes these,
+  in one transaction so a failed rebuild keeps the old tags). Callers pass
+  the config's `news_dir`. `data/` is gitignored.
+- `ingest/poll.py`: per feed independently (a failure doesn't stop the
+  others) fetches, parses with `feedparser` (malformed-but-has-entries ->
+  warning and use them; no entries -> logged), builds `NewsItem`s, skips
+  entries with no link, and adds them with `store.add_items`, whose count of
+  new rows is the feed's "new" (doc_ids already stored or repeated within
+  the poll are ignored by the primary key). It first prints `[<fetched_at>]`
   (ISO 8601 UTC, the same time stamped on the items), then one status line per feed
   (`rotowire: 5 fetched, 2 new` / `espn: error: <reason>`). Then it runs the
   index catch-up and prints `index: tagged N items`, or `index: error: <reason>`
@@ -191,9 +197,15 @@ nothing from it.
   A player's team is their roster team at tagging time, so a traded player's
   old items move only on `--rebuild`.
 - `ingest/index.py` (`python -m ffassistant.ingest.index [--rebuild] [--config path]`):
-  `index(cfg, rebuild=False) -> int`. Default is catch-up, tagging every item with
-  no tags row; `--rebuild` re-tags every item and replaces `tags.jsonl` (after
-  a tagger change, or to pick up roster moves). Prints `tagged N items`.
+  `index(cfg, rebuild=False) -> int`. Default is catch-up: tags
+  `store.items(tagged=False)` and `set_tags`; `--rebuild` re-tags every item
+  and `replace_tags` (after a tagger change, or to pick up roster moves).
+  Prints `tagged N items`.
+- `ingest/migrate.py` (`python -m ffassistant.ingest.migrate [--config
+  path]`): one-off import of the old `data/news/items.jsonl` into the
+  database (stored doc_ids skipped, so safe to rerun), then `index --rebuild`
+  regenerates the tags rather than importing `tags.jsonl`. The JSONL files
+  are left in place.
 - `ingest/overrides.py`: two independent per-feed override registries keyed by
   the `ingest.feeds` key; a feed with no entry uses the defaults. `DATE_PARSERS[key]`
   (raw date string -> aware datetime) replaces feedparser's date parse, and
@@ -202,10 +214,14 @@ nothing from it.
   date span, description quality, link uniqueness, and whether feedparser parses
   its dates correctly; register an override only for what fails; record the
   findings in API_CONTEXT.md.
-- Storage: `data/news/items.jsonl`, one `NewsItem` per line, append-only,
-  kept forever; no raw XML snapshots. `data/news/tags.jsonl`, one `NewsTags`
-  (`doc_id`, `player_ids` gsis_ids, `teams` abbreviations) per tagged item,
-  rebuildable from the items at any time.
+- Storage: `data/news/news.db`, two tables. `items` (`doc_id` primary key,
+  `url`, `source`, `title`, `summary`, `published_at`, `fetched_at` (ISO
+  8601 UTC strings, which order correctly as text), `raw` (JSON), `tagged`
+  (0 / 1)): append-only, kept forever, no raw XML snapshots. `tags`
+  (`doc_id`, `kind` `player` | `team`, `value` gsis_id | abbreviation;
+  primary key all three): rebuildable from the items at any time. An item
+  with no mentions is `tagged = 1` with no tag rows. Indexes on
+  `items(published_at)` and `tags(kind, value)`.
 - `NewsItem`: `doc_id` (first 16 hex of sha256 of the normalized URL; for
   feeds with an `ID_KEYS` override, of that override's key; RotoWire: `url + "\n" + raw date string`), `url` (stripped,
   `#fragment` removed, nothing else), `source` (the `ingest.feeds` key), `title` and
@@ -330,11 +346,15 @@ the `SourceResult` envelope (`source`, `status`, `as_of`, `data`, `error`).
   target-week opponent, the cutoff, the config, and an optional
   `fetched_before` that also drops items with `fetched_at >= fetched_before`,
   freezing the corpus at a point in time; the answer path never sets it).
-  Retrieval over the ingest-time tags; team scoping is the only filter. Joins `iter_items()` with `iter_tags()` on `doc_id` (items
-  with no tags row are skipped) and keeps items with `cutoff -
-  news.lookback_days <= published_at < cutoff`, newest first. Each item lands in
-  the first bucket it qualifies for: player (`ctx.player_id` in `player_ids`),
-  then team (`ctx.team` in `teams`), then opponent (`opponent` in `teams`).
+  Retrieval over the ingest-time tags; team scoping is the only filter. The
+  buckets come from store queries over the window `cutoff -
+  news.lookback_days <= published_at < cutoff` (plus `fetched_before`): the
+  player bucket is `store.items(player=ctx.player_id)`, the team bucket
+  `store.items(team=ctx.team)`, the opponent bucket `store.items(team=opponent)`,
+  each minus items already in an earlier bucket, so an item lands in the
+  first bucket it qualifies for (player, then team, then opponent); untagged
+  items match none. The BM25 corpus is `store.items(tagged=True)` over the
+  same window.
   The player bucket is always newest first, capped at `news.top_k` (the newest
   update about the player is what matters). The team and opponent buckets are
   ranked by `news.ranker` against their query template (`news_query(ctx,
@@ -1014,3 +1034,13 @@ The **body is authoritative** (current state); the log is provenance.
 - 2026-11-28 — `evals/tui.py` is judging-agnostic: `ask(title, body, Prompt)`
   plus `read_key`, with no `evals` imports. Key specs live with their choices
   (`pairs.PICK`, `approval.APPROVE`); callers render the body themselves.
+- 2026-11-29 — News storage moved from JSONL to SQLite (`data/news/news.db`):
+  `items` plus a `tags` table of `(doc_id, kind, value)` rows and a `tagged`
+  flag on items. `NewsStore` is the only access, exposing general composable
+  queries (`items(...)` filters, `tags`, `add_items`, `set_tags`,
+  `replace_tags`) rather than call-site methods; SQL does the filtering and
+  bucketing joins that callers used to do by scanning. `poll` dedupes via
+  INSERT OR IGNORE (no `load_doc_ids`), `index` catch-up queries
+  `tagged=False`, `news()` builds buckets with player / team filters, evals
+  look items up by id. Old data migrated with `ingest.migrate` (items
+  imported, tags regenerated by a rebuild).

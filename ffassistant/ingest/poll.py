@@ -9,7 +9,7 @@ import feedparser
 
 from ffassistant.clients.rss_client import fetch_feed
 from ffassistant.config import Config
-from ffassistant.ingest import store
+from ffassistant.ingest.store import NewsStore
 from ffassistant.ingest.index import index
 from ffassistant.ingest.models import NewsItem
 from ffassistant.ingest.overrides import DATE_PARSERS, ID_KEYS, default_id_key
@@ -64,7 +64,7 @@ def _build_item(source: str, entry, fetched_at: datetime) -> NewsItem | None:
 
 
 def _poll_feed(
-    cfg: Config, source: str, url: str, seen_ids: set[str], fetched_at: datetime
+    store: NewsStore, source: str, url: str, fetched_at: datetime
 ) -> tuple[int, int]:
     parsed = feedparser.parse(fetch_feed(url))
     if not parsed.entries:
@@ -72,31 +72,25 @@ def _poll_feed(
     elif parsed.bozo:
         log.warning("%s: malformed feed, using parsed entries (%s)", source, parsed.bozo_exception)
 
-    new_items = []
-    for entry in parsed.entries:
-        item = _build_item(source, entry, fetched_at)
-        if item is None or item.doc_id in seen_ids:
-            continue
-        seen_ids.add(item.doc_id)
-        new_items.append(item)
-    store.append_items(cfg.news_dir, new_items)
-    return len(parsed.entries), len(new_items)
+    items = [item for entry in parsed.entries if (item := _build_item(source, entry, fetched_at))]
+    # The store skips doc_ids it already has, so repeats within this poll and across polls count once.
+    return len(parsed.entries), store.add_items(items)
 
 
 def poll(cfg: Config) -> int:
     """Polls every feed once and returns the process exit code."""
     feeds = cfg.ingest.feeds
-    seen_ids = store.load_doc_ids(cfg.news_dir)
     fetched_at = datetime.now(timezone.utc)
     print(f"[{fetched_at.isoformat(timespec='seconds')}]")
     failures = 0
-    for source, url in feeds.items():
-        try:
-            fetched, new = _poll_feed(cfg, source, url, seen_ids, fetched_at)
-            print(f"{source}: {fetched} fetched, {new} new")
-        except Exception as e:
-            failures += 1
-            print(f"{source}: error: {e}")
+    with NewsStore(cfg.news_dir) as store:
+        for source, url in feeds.items():
+            try:
+                fetched, new = _poll_feed(store, source, url, fetched_at)
+                print(f"{source}: {fetched} fetched, {new} new")
+            except Exception as e:
+                failures += 1
+                print(f"{source}: error: {e}")
     try:
         print(f"index: tagged {index(cfg)} items")
     except Exception as e:

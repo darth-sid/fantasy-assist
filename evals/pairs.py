@@ -12,7 +12,7 @@ from ffassistant.answering.player_context import player_context
 from ffassistant.answering.sources.news import NewsData, NewsEntry, news, news_entry
 from ffassistant.answering.sources.schedule import news_cutoff, schedule, target_week
 from ffassistant.config import Config
-from ffassistant.ingest.store import iter_items
+from ffassistant.ingest.store import NewsStore
 from ffassistant.resolution.models import ValidPlayer
 
 
@@ -84,7 +84,8 @@ def rebuild_pair(sample: EvalSample, a: list[str], b: list[str], cfg: Config) ->
         return None
     ctx, opponent, cutoff = context
     wanted = {*a, *b}
-    items = {item.doc_id: item for item in iter_items(cfg.news_dir) if item.doc_id in wanted}
+    with NewsStore(cfg.news_dir) as store:
+        items = {item.doc_id: item for item in store.items(doc_ids=wanted)}
     if wanted - items.keys():
         print(f"skipped {sample.full_name}: a recorded item is missing from the news store")
         return None

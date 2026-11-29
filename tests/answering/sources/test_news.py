@@ -1,10 +1,14 @@
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
 
 import ffassistant.answering.sources.news as news_module
 from ffassistant.answering.models import ResolvedContext
 from ffassistant.answering.ranking import BM25Ranker
 from ffassistant.answering.sources.news import news
 from ffassistant.ingest.models import NewsItem, NewsTags
+from ffassistant.ingest.store import NewsStore
 from tests.helpers import CFG, with_news, with_news_dir
 
 CUTOFF = datetime(2026, 11, 15, 18, 0, tzinfo=timezone.utc)
@@ -42,16 +46,25 @@ def _tags(doc_id: str, player_ids: list[str] = (), teams: list[str] = ()) -> New
     return NewsTags(doc_id=doc_id, player_ids=list(player_ids), teams=list(teams))
 
 
-def _run(
-    monkeypatch,
-    items: list[NewsItem],
-    tags: list[NewsTags],
-    ranker: str = "recency",
-    **news_overrides,
-):
-    monkeypatch.setattr(news_module, "iter_items", lambda news_dir: iter(items))
-    monkeypatch.setattr(news_module, "iter_tags", lambda news_dir: iter(tags))
-    return news(CTX, "ARI", CUTOFF, with_news(ranker=ranker, **news_overrides))
+_NEWS_DIR: Path
+
+
+@pytest.fixture(autouse=True)
+def _news_dir(tmp_path):
+    global _NEWS_DIR
+    _NEWS_DIR = tmp_path / "news"
+
+
+def _store(items: list[NewsItem], tags: list[NewsTags]) -> None:
+    with NewsStore(_NEWS_DIR) as store:
+        store.add_items(items)
+        store.set_tags(tags)
+
+
+def _run(items: list[NewsItem], tags: list[NewsTags], ranker: str = "recency", **news_overrides):
+    _store(items, tags)
+    cfg = with_news(with_news_dir(_NEWS_DIR), ranker=ranker, **news_overrides)
+    return news(CTX, "ARI", CUTOFF, cfg)
 
 
 def _buckets(result) -> dict[str, list[str]]:
@@ -73,7 +86,7 @@ def test_each_bucket(monkeypatch):
         _tags("other", teams=["KC"]),
     ]
 
-    assert _buckets(_run(monkeypatch, items, tags)) == {
+    assert _buckets(_run(items, tags)) == {
         "player": ["p"],
         "team": ["t"],
         "opponent": ["o"],
@@ -87,7 +100,7 @@ def test_item_lands_in_first_qualifying_bucket(monkeypatch):
         _tags("team-and-opp", teams=["ARI", "LA"]),
     ]
 
-    assert _buckets(_run(monkeypatch, items, tags)) == {
+    assert _buckets(_run(items, tags)) == {
         "player": ["player-and-opp"],
         "team": ["team-and-opp"],
         "opponent": [],
@@ -105,7 +118,7 @@ def test_per_bucket_caps_and_newest_first(monkeypatch):
     tags += [_tags(f"t-{d}", teams=["LA"]) for d in days]
     tags += [_tags(f"o-{d}", teams=["ARI"]) for d in days]
 
-    assert _buckets(_run(monkeypatch, items, tags)) == {
+    assert _buckets(_run(items, tags)) == {
         "player": ["p-1", "p-2", "p-3", "p-4", "p-5"],
         "team": ["t-1", "t-2", "t-3"],
         "opponent": ["o-1", "o-2", "o-3"],
@@ -113,7 +126,7 @@ def test_per_bucket_caps_and_newest_first(monkeypatch):
 
 
 def test_untagged_items_are_skipped(monkeypatch):
-    result = _run(monkeypatch, [_item("untagged")], [])
+    result = _run([_item("untagged")], [])
 
     assert result.status == "empty"
 
@@ -127,7 +140,7 @@ def test_lookback_window_bounds(monkeypatch):
     ]
     tags = [_tags(item.doc_id, player_ids=["00-1"]) for item in items]
 
-    assert _buckets(_run(monkeypatch, items, tags))["player"] == ["just-before-cutoff", "at-start"]
+    assert _buckets(_run(items, tags))["player"] == ["just-before-cutoff", "at-start"]
 
 
 def test_strips_rotowire_boilerplate_and_truncates(monkeypatch):
@@ -137,13 +150,13 @@ def test_strips_rotowire_boilerplate_and_truncates(monkeypatch):
     ]
     tags = [_tags("short", player_ids=["00-1"]), _tags("long", player_ids=["00-1"])]
 
-    result = _run(monkeypatch, items, tags)
+    result = _run(items, tags)
 
     assert [entry.summary for entry in result.data.player] == ["Ruled out.", "x" * 500 + "..."]
 
 
 def test_ok_carries_cutoff_and_entry_fields(monkeypatch):
-    result = _run(monkeypatch, [_item("a", "Ruled out.")], [_tags("a", player_ids=["00-1"])])
+    result = _run([_item("a", "Ruled out.")], [_tags("a", player_ids=["00-1"])])
 
     assert result.data.cutoff == "2026-11-15T18:00:00+00:00"
     entry = result.data.player[0]
@@ -166,7 +179,7 @@ def test_error_status_when_read_raises(monkeypatch):
     def _raise(news_dir):
         raise OSError("disk gone")
 
-    monkeypatch.setattr(news_module, "iter_tags", _raise)
+    monkeypatch.setattr(news_module, "NewsStore", _raise)
 
     result = news(CTX, "ARI", CUTOFF, CFG)
 
@@ -175,9 +188,9 @@ def test_error_status_when_read_raises(monkeypatch):
     assert "disk gone" in result.error
 
 
-def _bm25(monkeypatch, items: list[NewsItem], tags: list[NewsTags], **news_overrides):
+def _bm25(items: list[NewsItem], tags: list[NewsTags], **news_overrides):
     news_overrides.setdefault("query_team", "cornerback injury")
-    return _run(monkeypatch, items, tags, ranker="bm25", **news_overrides)
+    return _run(items, tags, ranker="bm25", **news_overrides)
 
 
 def _team_ids(result) -> list[str]:
@@ -185,7 +198,7 @@ def _team_ids(result) -> list[str]:
 
 
 def test_recency_ranker_scores_are_timestamps(monkeypatch):
-    result = _run(monkeypatch, [_item("t")], [_tags("t", teams=["LA"])])
+    result = _run([_item("t")], [_tags("t", teams=["LA"])])
 
     assert result.data.team[0].score == (CUTOFF - timedelta(days=1)).timestamp()
 
@@ -198,7 +211,7 @@ def test_bm25_orders_relevant_item_above_irrelevant(monkeypatch):
     ]
     tags = [_tags(i.doc_id, teams=["LA"]) for i in items]
 
-    assert _team_ids(_bm25(monkeypatch, items, tags, team_top_k=1)) == ["cb"]
+    assert _team_ids(_bm25(items, tags, team_top_k=1)) == ["cb"]
 
 
 def test_bm25_drops_zero_score_items(monkeypatch):
@@ -208,7 +221,7 @@ def test_bm25_drops_zero_score_items(monkeypatch):
     ]
     tags = [_tags(i.doc_id, teams=["LA"]) for i in items]
 
-    assert _team_ids(_bm25(monkeypatch, items, tags)) == ["cb"]
+    assert _team_ids(_bm25(items, tags)) == ["cb"]
 
 
 def test_bm25_ties_go_to_the_newer_item(monkeypatch):
@@ -218,7 +231,7 @@ def test_bm25_ties_go_to_the_newer_item(monkeypatch):
     ]
     tags = [_tags(i.doc_id, teams=["LA"]) for i in items]
 
-    assert _team_ids(_bm25(monkeypatch, items, tags, team_top_k=1)) == ["new"]
+    assert _team_ids(_bm25(items, tags, team_top_k=1)) == ["new"]
 
 
 def test_bm25_term_weights_come_from_the_whole_window(monkeypatch):
@@ -227,12 +240,12 @@ def test_bm25_term_weights_come_from_the_whole_window(monkeypatch):
         _item("other", title="Rams practice notes"),
     ]
     tags = [_tags(i.doc_id, teams=["LA"]) for i in items]
-    alone = _bm25(monkeypatch, items, tags, query_team="injury").data.team[0].score
+    alone = _bm25(items, tags, query_team="injury").data.team[0].score
 
     # An item outside the bucket (a KC item) that also says "injury" lowers that term's weight.
     outside = _item("kc", title="Chiefs injury report")
     with_outside = _bm25(
-        monkeypatch, [*items, outside], [*tags, _tags("kc", teams=["KC"])], query_team="injury"
+        [*items, outside], [*tags, _tags("kc", teams=["KC"])], query_team="injury"
     )
 
     assert _team_ids(with_outside) == ["cb"]
@@ -246,7 +259,7 @@ def test_player_bucket_ignores_ranker(monkeypatch):
     ]
     tags = [_tags(i.doc_id, player_ids=["00-1"]) for i in items]
 
-    result = _bm25(monkeypatch, items, tags)
+    result = _bm25(items, tags)
 
     assert [entry.doc_id for entry in result.data.player] == ["p-irrelevant", "p-injury"]
     assert all(entry.score is None for entry in result.data.player)
@@ -259,7 +272,7 @@ def test_selected_items_render_newest_first(monkeypatch):
     ]
     tags = [_tags(i.doc_id, teams=["LA"]) for i in items]
 
-    result = _bm25(monkeypatch, items, tags)
+    result = _bm25(items, tags)
 
     assert _team_ids(result) == ["weak-new", "strong-old"]
     assert result.data.team[1].score > result.data.team[0].score
@@ -274,7 +287,7 @@ def test_news_query_fills_placeholders():
 def test_bm25_matches_stemmed_forms(monkeypatch):
     items = [_item("plural", title="Rams battling injuries")]
 
-    result = _bm25(monkeypatch, items, [_tags("plural", teams=["LA"])], query_team="injury")
+    result = _bm25(items, [_tags("plural", teams=["LA"])], query_team="injury")
 
     assert _team_ids(result) == ["plural"]
 
@@ -291,7 +304,7 @@ def test_bm25_index_is_built_once_per_call(monkeypatch):
     items = [_item("t", title="Rams cornerback injury"), _item("o", title="Cardinals injury")]
     tags = [_tags("t", teams=["LA"]), _tags("o", teams=["ARI"])]
 
-    result = _bm25(monkeypatch, items, tags)
+    result = _bm25(items, tags)
 
     assert len(built) == 1
     assert (_team_ids(result), [e.doc_id for e in result.data.opponent]) == (["t"], ["o"])
@@ -303,12 +316,11 @@ def test_fetched_before_freezes_the_corpus(monkeypatch):
     late = _item("late", published=published).model_copy(
         update={"fetched_at": (CUTOFF - timedelta(hours=1)).isoformat(timespec="seconds")}
     )
-    items, tags = [early, late], [_tags("early", player_ids=["00-1"]), _tags("late", player_ids=["00-1"])]
-    monkeypatch.setattr(news_module, "iter_items", lambda news_dir: iter(items))
-    monkeypatch.setattr(news_module, "iter_tags", lambda news_dir: iter(tags))
+    _store([early, late], [_tags("early", player_ids=["00-1"]), _tags("late", player_ids=["00-1"])])
+    cfg = with_news_dir(_NEWS_DIR)
 
-    frozen = news(CTX, "ARI", CUTOFF, CFG, fetched_before=CUTOFF - timedelta(days=1))
-    unfrozen = news(CTX, "ARI", CUTOFF, CFG)
+    frozen = news(CTX, "ARI", CUTOFF, cfg, fetched_before=CUTOFF - timedelta(days=1))
+    unfrozen = news(CTX, "ARI", CUTOFF, cfg)
 
     assert [e.doc_id for e in frozen.data.player] == ["early"]
     assert {e.doc_id for e in unfrozen.data.player} == {"early", "late"}

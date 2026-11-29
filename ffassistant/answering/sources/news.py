@@ -6,8 +6,8 @@ from datetime import datetime, timedelta
 from ffassistant.answering.models import ResolvedContext, SourceResult
 from ffassistant.answering.ranking import RANKERS, RankDoc, Ranker
 from ffassistant.config import Config, NewsConfig
-from ffassistant.ingest.models import NewsItem, NewsTags
-from ffassistant.ingest.store import iter_items, iter_tags
+from ffassistant.ingest.models import NewsItem
+from ffassistant.ingest.store import NewsStore
 
 _ROTOWIRE_BOILERPLATE = "Visit RotoWire.com for more analysis on this update."
 
@@ -88,32 +88,26 @@ def news(
     news_cfg, max_chars = cfg.news, cfg.news.max_summary_chars
 
     try:
-        tags: dict[str, NewsTags] = {entry.doc_id: entry for entry in iter_tags(cfg.news_dir)}
-        window_start = cutoff - timedelta(days=news_cfg.lookback_days)
-        in_window = sorted(
-            (
-                (item, tags[item.doc_id])
-                for item in iter_items(cfg.news_dir)
-                if item.doc_id in tags
-                and window_start <= _published(item) < cutoff
-                # Pins the corpus to what had been collected by then, e.g. for repeatable evals.
-                and (fetched_before is None or datetime.fromisoformat(item.fetched_at) < fetched_before)
-            ),
-            key=lambda pair: _published(pair[0]),
-            reverse=True,
+        # fetched_before pins the corpus to what had been collected by then, e.g. for repeatable evals.
+        window = dict(
+            published_from=cutoff - timedelta(days=news_cfg.lookback_days),
+            published_before=cutoff,
+            fetched_before=fetched_before,
         )
+        with NewsStore(cfg.news_dir) as store:
+            # Each item lands in the first bucket it qualifies for: player, then team, then opponent.
+            buckets: dict[str, list[NewsItem]] = {}
+            seen: set[str] = set()
+            for bucket, filters in (
+                ("player", {"player": ctx.player_id}),
+                ("team", {"team": ctx.team}),
+                ("opponent", {"team": opponent}),
+            ):
+                buckets[bucket] = [i for i in store.items(**filters, **window) if i.doc_id not in seen]
+                seen |= {i.doc_id for i in buckets[bucket]}
+            in_window = store.items(tagged=True, **window) if seen else []
 
-        # Each item lands in the first bucket it qualifies for: player, then team, then opponent.
-        buckets: dict[str, list[NewsItem]] = {"player": [], "team": [], "opponent": []}
-        for item, item_tags in in_window:
-            if ctx.player_id in item_tags.player_ids:
-                buckets["player"].append(item)
-            elif ctx.team in item_tags.teams:
-                buckets["team"].append(item)
-            elif opponent in item_tags.teams:
-                buckets["opponent"].append(item)
-
-        if not any(buckets.values()):
+        if not seen:
             return SourceResult(source=source, status="empty", as_of=as_of)
 
         # Term weights come from every tagged item in the window, not just one bucket's candidates.
@@ -123,7 +117,7 @@ def news(
                 f"{item.title} {_clean_summary(item.summary, max_chars)}",
                 _published(item),
             )
-            for item, _ in in_window
+            for item in in_window
         ]
         ranker = RANKERS[news_cfg.ranker](corpus)
 

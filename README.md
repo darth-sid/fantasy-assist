@@ -20,8 +20,7 @@ The request pipeline has two stages with one handoff type, `ValidatedRequest`:
    → an LLM writes the answer, including the start/sit call.
 
 `answering/` may import `resolution.models` (the handoff type) and the news
-store's read side (`ingest.store.iter_items` / `iter_tags`,
-`ingest.models.NewsItem` / `NewsTags`);
+store's read side (`ingest.store.NewsStore` queries, `ingest.models.NewsItem`);
 `resolution/` never imports from `answering/`.
 
 All code lives in the `ffassistant/` package:
@@ -31,8 +30,10 @@ All code lives in the `ffassistant/` package:
   builds the player and team name lookups from the season's roster and team
   list; `tag.py` tags an item with the players (gsis_ids) and teams it
   mentions; `index.py` tags untagged items, or re-tags everything with
-  `--rebuild`; `store.py` is the only code that touches `data/news/`
-  (`items.jsonl`, `tags.jsonl`); `models.py` has `NewsItem` and `NewsTags`;
+  `--rebuild`; `store.py` is the only code that touches the news database
+  (`data/news/news.db`, SQLite: an `items` table and a `tags` table), through
+  `NewsStore`; `migrate.py` imports the old JSONL history once; `models.py`
+  has `NewsItem` and `NewsTags`;
   `overrides.py` holds per-feed date-parsing and id-key overrides (see
   CLAUDE.md § Stage 0).
 - `resolution/` — stage 1, prompt → `ValidatedRequest`.
@@ -173,6 +174,11 @@ reason (both orders' reasons when it was inconsistent) and you answer `y` or
 
 ## Running the news collector
 
+News is stored in `data/news/news.db` (SQLite). If you have history from
+before the database (`data/news/items.jsonl`), import it once with
+`python -m ffassistant.ingest.migrate`; it skips items already stored and
+re-tags everything, and leaves the JSONL files for you to delete.
+
 News only appears in answers if the collector has been running: the answer
 stage reads whatever is already in `data/news/` and never fetches feeds itself.
 With no stored items, each player's context just says no news was found. Only
@@ -189,8 +195,8 @@ Without `--rebuild`, `index` only tags items that have no tags yet.
 python -m ffassistant.ingest
 ```
 
-Each run polls every feed once, appends new items to `data/news/items.jsonl`
-(gitignored), prints a `[<UTC timestamp>]` line and one status line per feed, tags the new items (printing
+Each run polls every feed once, adds new items to the SQLite database
+`data/news/news.db` (gitignored), prints a `[<UTC timestamp>]` line and one status line per feed, tags the new items (printing
 `index: tagged N items`, or `index: error: ...` if the roster couldn't load), and exits (non-zero only if every
 feed failed). It does not loop; schedule it. RotoWire's feed holds only the last
 few updates, so poll often (every 15 minutes or so is safer than hourly).
