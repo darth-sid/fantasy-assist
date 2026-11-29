@@ -1,5 +1,4 @@
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -21,10 +20,13 @@ REQUEST = "CeeDee Lamb or Justin Jefferson? Or maybe Ja'Marr Chase?"
 parser = argparse.ArgumentParser(prog="python -m ffassistant")
 parser.add_argument("request", nargs="?", default=REQUEST, help="the question to answer")
 parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="config file to use")
+parser.add_argument(
+    "--debug", action="store_true", help="print each stage's intermediate output"
+)
 args = parser.parse_args()
 
 request = args.request
-debug = os.getenv("DEBUG", "").lower() == "true"
+debug = args.debug
 cfg = load_config(args.config)
 
 print(f"Request: {request}")

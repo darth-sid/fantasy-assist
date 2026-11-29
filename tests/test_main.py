@@ -1,5 +1,6 @@
 import runpy
 import sys
+from types import SimpleNamespace
 
 import ffassistant.answering.generate as generate_module
 import ffassistant.clients.nflreadpy_client as nflreadpy_client
@@ -13,21 +14,20 @@ def _run_main(monkeypatch, argv: list[str], citations: list[Citation] | None = N
     seen = {}
 
     def fake_extract(prompt, current_week, cfg, debug=False):
-        seen.update(prompt=prompt, extract_week=current_week, extract_cfg=cfg)
+        seen.update(prompt=prompt, extract_week=current_week, extract_cfg=cfg, extract_debug=debug)
         return "extracted"
 
     def fake_validate(extracted, raw_prompt, current_week, cfg):
         seen.update(raw_prompt=raw_prompt, validate_week=current_week, validate_cfg=cfg)
-        return "validated"
+        return SimpleNamespace(rejected=[])
 
     monkeypatch.setattr(sys, "argv", argv)
     monkeypatch.setattr("dotenv.load_dotenv", lambda: None)
-    monkeypatch.delenv("DEBUG", raising=False)
     monkeypatch.setattr(nflreadpy_client, "get_current_week", lambda: 9)
     monkeypatch.setattr(extract_module, "extract", fake_extract)
     monkeypatch.setattr(validate_module, "validate", fake_validate)
     def fake_answer(validated, cfg, debug):
-        seen.update(answer_cfg=cfg)
+        seen.update(answer_cfg=cfg, answer_debug=debug)
         return Answer(answer="ok", citations=citations or [])
 
     monkeypatch.setattr(generate_module, "answer", fake_answer)
@@ -64,6 +64,15 @@ def test_config_flag_picks_the_config_file(monkeypatch, tmp_path):
 
     assert seen["prompt"] == "Bijan?"
     assert seen["answer_cfg"].news.ranker == "recency"
+
+
+def test_debug_is_off_by_default_and_on_with_the_flag(monkeypatch, capsys):
+    quiet = _run_main(monkeypatch, ["ffassistant", "Bijan?"])
+    loud = _run_main(monkeypatch, ["ffassistant", "--debug", "Bijan?"])
+
+    assert (quiet["extract_debug"], quiet["answer_debug"]) == (False, False)
+    assert (loud["extract_debug"], loud["answer_debug"]) == (True, True)
+    assert "--- Rejected mentions ---" in capsys.readouterr().out
 
 
 def test_config_is_loaded_once_and_passed_to_every_stage(monkeypatch):

@@ -115,7 +115,7 @@ Run tests with `pytest` from the repo root. Run the pipeline from the repo root
 with `python -m ffassistant "Lamb or Jefferson this week?"` (no argument falls
 back to the hardcoded `REQUEST`; `--config path/to/other.yaml` runs with a
 different config file instead of `config.yaml`, and the collector commands
-take the same flag; `DEBUG=true` prints the resolution stage,
+take the same flag; `--debug` prints the resolution stage,
 prompt-cache usage, the news ranking, and the answer context). It needs Anthropic API credentials:
 `ANTHROPIC_API_KEY` in a `.env` at the repo root (loaded by `__main__.py`), in the
 environment, or an `ant auth login` profile.
@@ -125,7 +125,7 @@ environment, or an `ant auth login` profile.
 Team and opponent news are ranked by `news.ranker` in `config.yaml`:
 `bm25` (default) ranks by relevance to `news.query_team` /
 `news.query_opponent`, and `recency` takes the newest items, the pre-v1.3
-behavior. Edit the value and rerun with `DEBUG=true` to compare: the `---
+behavior. Edit the value and rerun with `--debug` to compare: the `---
 News ranking ---` block shows which items each ranker picked and their scores.
 The player's own news is always newest first.
 
