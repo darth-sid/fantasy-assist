@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from abc import ABC, abstractmethod
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
@@ -57,6 +59,21 @@ class QueryError:
     message: str
 
 
+def fingerprint(requests: list[QueryRequest]) -> str:
+    """A hash of everything the requests send, in order, to tell whether a saved batch matches them."""
+    digest = hashlib.sha256()
+    for request in requests:
+        sent = [
+            request.model,
+            request.max_tokens,
+            [(block.text, block.cache) for block in request.system],
+            request.user_content,
+            request.output_model.model_json_schema(),
+        ]
+        digest.update(json.dumps(sent, sort_keys=True).encode())
+    return digest.hexdigest()
+
+
 class LLMClient(ABC):
     """A provider that can return structured output for one system + user message."""
 
@@ -86,7 +103,8 @@ class LLMClient(ABC):
         self, requests: list[QueryRequest], job_file: Path | None = None
     ) -> list[StructuredResponse | QueryError]:
         """Like query_many, via the provider's batch API where it has one; blocks until done.
-        A provider that submits a job records its id in job_file and resumes it on rerun."""
+        A provider that submits a job records it in job_file and resumes it on rerun, refusing
+        if the requests differ from the ones it was submitted with."""
         return self.query_many(requests)
 
 

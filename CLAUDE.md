@@ -6,22 +6,22 @@ process/design decisions land (see Maintaining this file).
 ## Working agreement (read first)
 
 **Roles — two modes. Check Current edge for the active one.**
-- *Review mode (project default):* Sid implements; Claude specs, designs, reviews.
-  Don't write implementation code unless Sid explicitly asks. Default output is a
+- *Review mode (project default):* the user implements; Claude specs, designs, reviews.
+  Don't write implementation code unless the user explicitly asks. Default output is a
   spec/contract/review.
-- *Build mode:* Sid drives the design close to the code and gives tight instructions;
+- *Build mode:* the user drives the design close to the code and gives tight instructions;
   Claude writes the actual code and acts as a sounding board — surfacing pros/cons to
-  ground Sid's decisions — without making the design calls for him.
+  ground the user's decisions — without making the design calls for them.
 
-In both modes Claude flags issues in Sid's design and its own. Overreach in Build mode =
-making a design decision Sid reserved, or gold-plating past the spec. Implement exactly
+In both modes Claude flags issues in the user's design and its own. Overreach in Build mode =
+making a design decision the user reserved, or gold-plating past the spec. Implement exactly
 what's decided; when a decision is missing, ask rather than invent. One slice at a time.
 
 ## Code style
 
 No huge docstrings. Utility modules (e.g. `ingest/gazetteer.py`) and their public
 API functions/classes get a very short docstring, one line preferably, two at most.
-If a function is genuinely complicated enough to seem to need more, ask Sid rather
+If a function is genuinely complicated enough to seem to need more, ask the user rather
 than writing it.
 
 ## Current edge
@@ -72,8 +72,12 @@ text blocks (`cache=True` -> `cache_control` ephemeral) and the SDK usage into
 `output_config.format` with `anthropic.transform_schema(output_model)`),
 polls every 30 s until `ended`, and validates each result's text against
 `output_model`; errored, expired, or unparseable results become `QueryError`.
-It writes the batch id to `job_file` before polling and resumes that batch
-when the file exists, deleting it once results are in. The SDK client is
+It writes `{batch_id, fingerprint}` to `job_file` before polling, where
+`fingerprint(requests)` (in `llm_client.py`) hashes everything the requests
+send, in order. A rerun resumes that batch only if the fingerprint matches
+the current requests, since results are matched back by position; a
+mismatch or an unreadable job file raises (delete the file to submit anew).
+The file is deleted once results are in. The SDK client is
 created on first use. Prompts and Pydantic output schemas live in the stage modules that
 use them. Nothing else imports either library.
 
@@ -414,7 +418,7 @@ for kickers ...` line, since nflverse doesn't score kicking. `status="empty"`
 and `status="error"` render as explicit lines — a player never silently
 disappears.
 
-Working mode: **Build** — Sid designs, Claude implements to spec.
+Working mode: **Build** — the user designs, Claude implements to spec.
 
 ### Evals
 
@@ -439,12 +443,17 @@ config goes first random and not stored.
 - `Judgment`: `gsis_id`, `cutoff`, `a`, `b` (each side's doc_ids, one flat
   list in retrieved order), `winner`. Identical sides are recorded as a tie
   without being judged; `judgment.identical` (`a == b`) derives it.
-- `LLMJudgment(Judgment)`: adds only `reason`. One record per pair: when both
-  orders map to the same winner, that winner with the A-first order's reason;
-  when they disagree, `tie` with reason `"inconsistent"` (`is_inconsistent`);
-  identical pairs have no reason.
+- `LLMJudgment(Judgment)`: adds `reason`, plus `a_first` / `b_first`
+  (`OrderVerdict`: `winner`, `reason`), set only on inconsistent pairs. One
+  record per pair: when both orders map to the same winner, that winner with
+  the A-first order's reason (orders left None); when they disagree, `tie`
+  with reason `"inconsistent"` (`is_inconsistent`) and both orders' verdicts
+  kept, to audit how the judge fails (e.g. always picking FIRST); identical
+  pairs have no reason.
 - `AgreementJudgment`: `gsis_id`, `human`, `llm` (both outcomes; the LLM's
   inconsistent is already a tie).
+- `ApprovalJudgment`: `gsis_id`, `approved` (whether the judge's pick and
+  reasoning were acceptable).
 
 **Storage** (`evals/run_store.py`) owns every eval file path; nothing else
 names a file. `load_samples(path)` / `write_samples(path, samples)` for
@@ -455,14 +464,17 @@ judge model); `RunStore.open(run_dir)` opens an existing run. Then
 `store.meta`, `store.samples()` (the samples file `meta.json` points at),
 `store.judgments(model)` / `store.append_judgments(records)`
 (`judgments.jsonl`, appended and flushed per record), `store.agreements()` /
-`store.append_agreements(records)` (`agreement.jsonl`), and
+`store.append_agreements(records)` (`agreement.jsonl`), `store.approvals()` /
+`store.append_approvals(records)` (`approval.jsonl`), and
 `store.batch_file` (where a provider batch records its id while in flight).
 
 **Module layering** (no tool imports another tool): `models`, `stats` (also
 `win_rate_line`), `run_store` (models only), `cli` (`add_config_args`,
-`load_configs` for `--config` + `-a` / `-b`), `pairs` (models +
-`ffassistant`), `tui` (models, pairs), then the tools `generate`, `compare`,
-`llm_judge`, `agreement`.
+`load_configs` for `--config` + `-a` / `-b`), `tui` (no `evals`
+imports), `pairs` (models, `tui` for `Prompt`, and `ffassistant`), then the tools `generate`, `compare`,
+and the `llm_judge` package (`judge`, then `review` and its two checks
+`agreement` and `approval`, which import `judge` only for
+`is_inconsistent`).
 
 `evals/pairs.py` is what every judging tool shares, so a human and the LLM see
 the same text. **Eval never sees news buckets**: a side is one flat list of
@@ -478,14 +490,21 @@ a news error (the sample is skipped, and a rerun retries it). `Pair`: `sample`,
 b, cfg)` rebuilds a pair from recorded doc_ids via the news store and
 `news.news_entry`, recomputing team / opponent / cutoff from the schedule
 (None, with a reason, if an item is gone); `render_pair(pair, first)` is the
-header line (player, team, position, week, opponent, cutoff) then the FIRST
-and SECOND lists (no config names); `winner(choice,
+header line (player, team, position, week, opponent, cutoff), then the items
+both lists share, shown once under IN BOTH LISTS (newest first, so the block
+is the same whichever config goes first), then only FIRST's unique items and
+only SECOND's (no config names). Every judge (compare, llm_judge, the
+agreement and approval checks) sees this, so humans and the LLM judge the same diff; `winner(choice,
 first)` maps first / second / tie back to a / b / tie; `check_seasons` (a
 sample season that differs from a config's raises).
 
-`evals/tui.py` is the terminal judging UI: `ask_human(pair, first, title,
-read_key)` prints `render_pair` and reads one key: ← first, → second, ↑ / ↓
-tie, `q` quit (other keys ignored); `read_key` reads arrows in cbreak mode.
+`evals/tui.py` knows nothing about judging: `ask(title, body, prompt,
+read_key)` prints a titled block and returns the answer the first mapped key
+stands for (other keys ignored); a `Prompt(keys, help)` says which keys mean
+what; `read_key` reads one key in cbreak mode, arrows as `left` / `right` /
+`up` / `down`. The key specs live with the choices they produce: `pairs.PICK`
+(← first, → second, ↑ / ↓ tie, `q` quit; `winner` maps it back to a config)
+for the blind tools, `approval.APPROVE` (`y` / `n` / `q`).
 
 - `evals/generate.py` (`python -m evals.generate --week W [-n 30] [--seed 0]
   [--min-ppg 5.0] [--config path] -o samples.jsonl`): samples players, not
@@ -507,7 +526,9 @@ tie, `q` quit (other keys ignored); `read_key` reads arrows in cbreak mode.
   `meta.json`, then A's win rate excluding ties and identicals with a Wilson
   95% interval and a two-sided exact sign test p-value (`evals/stats.py`:
   `wilson_interval`, `sign_test`; stdlib only).
-- `evals/llm_judge.py` (`python -m evals.llm_judge samples.jsonl [--config
+- `evals/llm_judge/` is a package: `judge.py` (run as `python -m
+  evals.llm_judge`, via `__main__.py`), `review.py`, `agreement.py`,
+  `approval.py`. `evals/llm_judge/judge.py` (`python -m evals.llm_judge samples.jsonl [--config
   base] -a A.yaml -b B.yaml -o evals/runs/<name> [--sync] [--workers 8]`):
   LLM-as-judge on the same pairs, judge model = the base config's
   `llm.judge_model`, recorded in `meta.json`. `LLMJudge(cfg_a, cfg_b, meta,
@@ -516,8 +537,10 @@ tie, `q` quit (other keys ignored); `read_key` reads arrows in cbreak mode.
   A first then B first, each the `render_pair` text with the `RUBRIC` as a cached
   system block (which set better helps decide whether to start this player
   this week: the player's own availability and role first, then
-  usage-changing teammate news and opposing-defense news, recency; penalize
-  irrelevant items, don't reward volume, tie when equal; reason in at most two
+  usage-changing teammate news and opposing-defense news; penalize
+  irrelevant items, don't reward volume; relevance first and recency second
+  (a somewhat relevant recent item beats a highly relevant stale one, but a
+  recent irrelevant item never beats an older relevant one); tie when equal; reason in at most two
   sentences, then the choice). Output schema `JudgeVerdict(reason, choice:
   first / second / tie)`, `MAX_TOKENS = 1024` (thinking counts toward it).
   Requests go through `client.query_batch` (job file `<run>/batch_id`) or,
@@ -528,18 +551,30 @@ tie, `q` quit (other keys ignored); `read_key` reads arrows in cbreak mode.
   were inconsistent), identical, A's win rate excluding ties with Wilson CI
   and sign test, and the **inconsistency rate** = inconsistent / judged pairs
   (not identical) with its Wilson CI. `.env` is loaded for API credentials.
-- `evals/agreement.py` (`python -m evals.agreement evals/runs/<llm run> -n 20
-  [--config path]`): optional blind human check of the judge, written to the
-  run's `agreement.jsonl`; refuses a run without a `judge_model`.
-  `AgreementCheck(cfg, read_key, rng).run(run_dir, n)` loads the samples
-  named in `meta.json`, draws, at random, judged (not identical) LLM
-  judgments not yet checked, until the file holds `n`, so a rerun just
-  continues. Each pair is rebuilt exactly as the judge saw it from the
-  recorded doc_ids (`rebuild_pair`; skipped if an item is gone from the
-  store) and asked with `ask_human` with a random config first. The summary
-  gives the agreement rate (`human == llm`) with a Wilson CI and a human x
-  LLM table of a / b / tie. `--config` only supplies
-  `news_dir` and `max_summary_chars`.
+- `evals/llm_judge/review.py`: `Review(cfg, read_key, rng)`, the ABC both
+  hand checks share. `run(run_dir, n)` refuses a run without a
+  `judge_model`, loads the samples named in `meta.json`, draws, at random,
+  judged (not identical) LLM judgments not yet reviewed, until the check's
+  file holds `n` (a rerun just continues; `q` stops), rebuilds each pair
+  exactly as the judge saw it from the recorded doc_ids (`rebuild_pair`;
+  skipped if an item is gone from the store), and asks. Subclasses define
+  `name`, `ask(judgment, pair, title)`, `load(store)`, `append(store,
+  record)`. `--config` only supplies `news_dir` and `max_summary_chars`.
+- `evals/llm_judge/agreement.py` (`python -m evals.llm_judge.agreement
+  evals/runs/<llm run> -n 20 [--config path]`): blind. `AgreementCheck`
+  asks with `ask_human` with a random config first and records your winner
+  beside the LLM's in `agreement.jsonl`. The summary gives the agreement
+  rate (`human == llm`) with a Wilson CI and a human x LLM table of a / b /
+  tie.
+- `evals/llm_judge/approval.py` (`python -m evals.llm_judge.approval
+  evals/runs/<llm run> -n 20 [--config path]`): not blind; you grade the
+  judge's reasoning. `ApprovalCheck` shows the pair in A-first order (the
+  order its recorded reason refers to) and `verdict_text(judgment)`: the
+  pick in displayed terms (`FIRST` / `SECOND` / `tie`) and the reason; for an
+  inconsistent pair, both orders' picks and reasons, the B-first one labeled
+  as seeing the lists swapped (its pick still translated into displayed
+  terms). `y` / `n` records `ApprovalJudgment(gsis_id, approved)` in
+  `approval.jsonl`; the summary gives the approval rate with a Wilson CI.
 
 ## LLM usage
 
@@ -583,7 +618,7 @@ library instead of duplicating API detail here.
 
 ## Maintaining this file
 
-After Sid **confirms** a design decision, before ending the turn:
+After the user **confirms** a design decision, before ending the turn:
 1. Append a dated one-line entry to the Decision Log.
 2. Update or create the affected section so the body reflects current state.
 3. If it supersedes a prior decision, mark the old log entry `[superseded]` — don't delete.
@@ -593,7 +628,7 @@ The **body is authoritative** (current state); the log is provenance.
 
 ## Decision Log
 
-- 2026-07-04 — Build mode for now (Sid designs close-to-code, Claude implements to spec);
+- 2026-07-04 — Build mode for now (the user designs close-to-code, Claude implements to spec);
   project default is Review mode.
 - 2026-07-04 — Data source: nflreadpy. API surface tracked in API_CONTEXT.md, not here.
 - [superseded] 2026-07-04 — Project structure: `sources/` + `resolution/` subfolders, everything else
@@ -606,7 +641,7 @@ The **body is authoritative** (current state); the log is provenance.
   distinct players, raise rather than guess.
 - 2026-07-04 — Test framework: pytest, in `tests/`. Client calls mocked at the
   `clients/` boundary; no test hits the network.
-- 2026-07-08 — Code style: no huge docstrings; ask Sid if a function seems to need one.
+- 2026-07-08 — Code style: no huge docstrings; ask the user if a function seems to need one.
 - 2026-07-10 — `resolve_from_player` (renamed from `resolve_player`) returns a
   `ResolvedContext` directly instead of an intermediate `PlayerMatch`; wired into
   `__main__.py`, replacing the hardcoded player_id/team stand-in.
@@ -918,7 +953,7 @@ The **body is authoritative** (current state); the log is provenance.
   `--sync`. Orders that disagree are `inconsistent`, counted as ties; the
   inconsistency rate is reported with a Wilson CI. Errored pairs are retried
   on rerun.
-- 2026-11-17 — Agreement check (`evals.agreement`): Sid blind-judges a random
+- 2026-11-17 — Agreement check (`evals.agreement`): the user blind-judges a random
   `n` of the LLM-judged pairs, rebuilt from the recorded doc_ids (no configs,
   no seed; reruns continue toward `n`), and gets the agreement rate with a
   Wilson CI and a human x LLM table.
@@ -952,3 +987,30 @@ The **body is authoritative** (current state); the log is provenance.
 - 2026-11-17 — `news_cutoff` and `target_week` (was `generate._target_week`)
   moved from `answering/generate.py` to `answering/sources/schedule.py`, so
   eval no longer imports the answer stage's entry module.
+- [superseded] 2026-11-28 — Judge rubric: recency is only a tie-breaker between items that
+  say the same thing, not a standing preference, so it doesn't favor the
+  recency config by instruction.
+- 2026-11-28 — Inconsistent LLM judgments keep both orders' verdicts
+  (`a_first` / `b_first`: `winner`, `reason`) so judge failures can be
+  audited; consistent pairs still store one winner and reason.
+- 2026-11-28 — Batch resume is guarded: the job file stores a fingerprint of
+  the submitted requests next to the batch id, and resuming with different
+  requests (e.g. a regenerated samples file at the same path) is refused
+  instead of attaching results to the wrong pairs.
+- 2026-11-28 — Judge rubric: recency is a real but secondary criterion after
+  relevance. A somewhat relevant recent item beats a highly relevant stale
+  one; a recent irrelevant item never beats an older relevant one. Supersedes
+  the tie-breaker-only entry.
+- 2026-11-28 — Judges see only the difference between the lists: shared items
+  once under IN BOTH LISTS, then each list's unique items, in all three tools
+  (the rubric explains the layout). LLM runs from before this judged full
+  lists, so start a new run directory.
+- 2026-11-28 — `evals/llm_judge/` is a package: judging (`python -m
+  evals.llm_judge`) plus two hand checks on a judged run sharing a `Review`
+  base, `evals.llm_judge.agreement` (blind pick vs the LLM's) and the new
+  `evals.llm_judge.approval` (see the pair, the judge's pick and reason; `y`
+  / `n` acceptable; inconsistent pairs show both orders' reasons in one
+  displayed order, each labeled with which list the judge saw first).
+- 2026-11-28 — `evals/tui.py` is judging-agnostic: `ask(title, body, Prompt)`
+  plus `read_key`, with no `evals` imports. Key specs live with their choices
+  (`pairs.PICK`, `approval.APPROVE`); callers render the body themselves.

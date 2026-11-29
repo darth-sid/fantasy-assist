@@ -45,10 +45,27 @@ class Judgment(BaseModel):
         return self.a == self.b
 
 
+class OrderVerdict(BaseModel):
+    """What the judge said for one ordering of a pair."""
+
+    winner: Outcome
+    reason: str
+
+
 class LLMJudgment(Judgment):
     """A pair judged in both orders: the agreed winner, or a tie with reason "inconsistent"."""
 
     reason: str | None = None  # None for identical pairs, which aren't sent
+    # Inconsistent pairs only: each order's verdict, to audit how the judge disagreed with itself.
+    a_first: OrderVerdict | None = None
+    b_first: OrderVerdict | None = None
+
+
+class ApprovalJudgment(BaseModel):
+    """Whether a human found the LLM judge's verdict and reasoning on a pair acceptable."""
+
+    gsis_id: str
+    approved: bool
 
 
 class AgreementJudgment(BaseModel):

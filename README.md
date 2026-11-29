@@ -156,7 +156,8 @@ change. Each `-o` is a run directory: `meta.json` records what it compares
 
 ```bash
 python -m evals.llm_judge evals/runs/w11.jsonl -a evals/configs/bm25.yaml -b evals/configs/recency.yaml -o evals/runs/w11-llm
-python -m evals.agreement evals/runs/w11-llm -n 20  # optional
+python -m evals.llm_judge.agreement evals/runs/w11-llm -n 20  # optional: blind, do you agree?
+python -m evals.llm_judge.approval evals/runs/w11-llm -n 20   # optional: is its reasoning acceptable?
 ```
 
 `llm_judge` sends every pair to `llm.judge_model` twice, once with each config
@@ -166,7 +167,9 @@ inconsistent and counts as a tie; the summary reports the inconsistency rate
 alongside the win rate. If a batch run is interrupted, rerun the same command
 to resume it; errored pairs are retried. `agreement` then shows you a random
 `n` of those pairs blind, exactly as the judge saw them, and reports how often
-you agree with it.
+you agree with it. `approval` shows you a pair with the judge's pick and
+reason (both orders' reasons when it was inconsistent) and you answer `y` or
+`n` for whether that's acceptable; it reports the approval rate.
 
 ## Running the news collector
 
@@ -195,7 +198,7 @@ few updates, so poll often (every 15 minutes or so is safer than hourly).
 Every 15 minutes with cron (`crontab -e`):
 
 ```
-*/15 * * * * cd /Users/sid/code/personal/projects/WIP/FFassistant && /Users/sid/code/personal/projects/WIP/FFassistant/.venv/bin/python -m ffassistant.ingest >> /Users/sid/code/personal/projects/WIP/FFassistant/data/ingest.log 2>&1
+*/15 * * * * cd /path/to/FFassistant && /path/to/FFassistant/.venv/bin/python -m ffassistant.ingest >> /path/to/FFassistant/data/ingest.log 2>&1
 ```
 
 Every 15 minutes with launchd (which also catches up on a run missed while the
@@ -211,20 +214,20 @@ and loaded with `launchctl load ~/Library/LaunchAgents/com.ffassistant.ingest.pl
   <string>com.ffassistant.ingest</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/sid/code/personal/projects/WIP/FFassistant/.venv/bin/python</string>
+    <string>/path/to/FFassistant/.venv/bin/python</string>
     <string>-m</string>
     <string>ffassistant.ingest</string>
   </array>
   <key>WorkingDirectory</key>
-  <string>/Users/sid/code/personal/projects/WIP/FFassistant</string>
+  <string>/path/to/FFassistant</string>
   <key>StartInterval</key>
   <integer>900</integer>
   <key>RunAtLoad</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>/Users/sid/code/personal/projects/WIP/FFassistant/data/ingest.log</string>
+  <string>/path/to/FFassistant/data/ingest.log</string>
   <key>StandardErrorPath</key>
-  <string>/Users/sid/code/personal/projects/WIP/FFassistant/data/ingest.log</string>
+  <string>/path/to/FFassistant/data/ingest.log</string>
 </dict>
 </plist>
 ```

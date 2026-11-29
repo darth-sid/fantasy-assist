@@ -6,11 +6,12 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from evals.models import AgreementJudgment, EvalSample, RunMeta
+from evals.models import AgreementJudgment, ApprovalJudgment, EvalSample, RunMeta
 
 _META = "meta.json"
 _JUDGMENTS = "judgments.jsonl"
 _AGREEMENTS = "agreement.jsonl"
+_APPROVALS = "approval.jsonl"
 _BATCH = "batch_id"
 
 
@@ -80,6 +81,12 @@ class RunStore:
 
     def append_agreements(self, records: list[AgreementJudgment]) -> None:
         _append_jsonl(self.dir / _AGREEMENTS, records)
+
+    def approvals(self) -> list[ApprovalJudgment]:
+        return _read_jsonl(self.dir / _APPROVALS, ApprovalJudgment)
+
+    def append_approvals(self, records: list[ApprovalJudgment]) -> None:
+        _append_jsonl(self.dir / _APPROVALS, records)
 
     @property
     def batch_file(self) -> Path:

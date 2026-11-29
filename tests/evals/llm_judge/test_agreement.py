@@ -2,38 +2,12 @@ import random
 
 import pytest
 
-from evals.agreement import AgreementCheck, summary_lines
-from evals.models import AgreementJudgment, LLMJudgment, RunMeta
-from evals.run_store import RunStore, write_samples
-from ffassistant.ingest import store
-from ffassistant.ingest.models import NewsItem
-from tests.evals.helpers import NOW, SAMPLES, stub_retrieval
+from evals.llm_judge.agreement import AgreementCheck, summary_lines
+from evals.models import AgreementJudgment
+from tests.evals.helpers import SAMPLES
+from tests.evals.llm_judge.helpers import judgment as _judgment
+from tests.evals.llm_judge.helpers import llm_run as _llm_run
 from tests.helpers import with_news_dir
-
-
-def _item(doc_id: str) -> NewsItem:
-    stamp = NOW.isoformat(timespec="seconds")
-    return NewsItem(
-        doc_id=doc_id, url=f"https://x/{doc_id}", source="espn", title=f"Title {doc_id}",
-        summary="", published_at=stamp, fetched_at=stamp, raw={},
-    )
-
-
-def _judgment(sample, winner: str, a=("a-item",), b=("b-item",), reason="r") -> LLMJudgment:
-    return LLMJudgment(
-        gsis_id=sample.gsis_id, cutoff=NOW.isoformat(), a=list(a), b=list(b), winner=winner, reason=reason
-    )
-
-
-def _llm_run(monkeypatch, tmp_path, judgments, judge_model="m"):
-    stub_retrieval(monkeypatch, {})
-    samples = tmp_path / "samples.jsonl"
-    write_samples(samples, SAMPLES)
-    run = tmp_path / "run"
-    meta = RunMeta(samples=str(samples), a_config="a.yaml", b_config="b.yaml", judge_model=judge_model)
-    RunStore.create(run, meta).append_judgments(judgments)
-    store.append_items(tmp_path / "news", [_item("a-item"), _item("b-item")])
-    return run
 
 
 def _check(tmp_path, keys, seed=0):

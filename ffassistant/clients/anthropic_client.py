@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import time
 from pathlib import Path
 
@@ -15,6 +16,7 @@ from ffassistant.clients.llm_client import (
     StructuredResponse,
     SystemBlock,
     TokenUsage,
+    fingerprint,
 )
 
 _POLL_SECONDS = 30
@@ -47,13 +49,14 @@ class AnthropicClient(LLMClient):
     ) -> list[StructuredResponse | QueryError]:
         if not requests:
             return []
-        batch_id = job_file.read_text().strip() if job_file and job_file.exists() else None
+        batch_id = _resumable_batch(job_file, requests) if job_file and job_file.exists() else None
         if batch_id is None:
             batch_id = self.sdk.messages.batches.create(
                 requests=[_batch_request(str(i), request) for i, request in enumerate(requests)]
             ).id
             if job_file:
-                job_file.write_text(batch_id)
+                job = {"batch_id": batch_id, "fingerprint": fingerprint(requests)}
+                job_file.write_text(json.dumps(job) + "\n")
             print(f"submitted batch {batch_id} ({len(requests)} requests)")
         else:
             print(f"resuming batch {batch_id}")
@@ -72,6 +75,22 @@ class AnthropicClient(LLMClient):
         if job_file:
             job_file.unlink(missing_ok=True)
         return results
+
+
+def _resumable_batch(job_file: Path, requests: list[QueryRequest]) -> str:
+    # Results are matched back to requests by position, so resuming with different requests
+    # would silently attach answers to the wrong ones.
+    try:
+        job = json.loads(job_file.read_text())
+        batch_id, saved = job["batch_id"], job["fingerprint"]
+    except (ValueError, KeyError, TypeError):
+        raise ValueError(f"{job_file} is not a batch job file; delete it to submit a new batch")
+    if saved != fingerprint(requests):
+        raise ValueError(
+            f"{job_file} is batch {batch_id} for different requests than this run's; "
+            "delete it to submit a new batch"
+        )
+    return batch_id
 
 
 def _batch_request(custom_id: str, request: QueryRequest) -> Request:

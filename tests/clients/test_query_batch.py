@@ -4,12 +4,17 @@ from typing import Literal
 from pydantic import BaseModel
 
 from ffassistant.clients.anthropic_client import AnthropicClient
+import json
+
+import pytest
+
 from ffassistant.clients.llm_client import (
     LLMClient,
     QueryError,
     QueryRequest,
     StructuredResponse,
     SystemBlock,
+    fingerprint,
 )
 
 
@@ -96,14 +101,61 @@ def test_batch_maps_results_by_custom_id_and_reports_failures(tmp_path):
     assert not (tmp_path / "job").exists()  # cleared once results are in
 
 
-def test_batch_resumes_from_job_file_without_resubmitting(tmp_path):
+class InterruptedBatches(FakeBatches):
+    """Stops at the first poll, as if the run were killed while the batch was in flight."""
+
+    def retrieve(self, batch_id):
+        raise KeyboardInterrupt
+
+
+def test_job_file_records_the_batch_and_a_fingerprint_of_its_requests(tmp_path):
+    client = AnthropicClient(sdk=NS(messages=NS(batches=InterruptedBatches({}))), poll_seconds=0)
+    job = tmp_path / "job"
+
+    with pytest.raises(KeyboardInterrupt):
+        client.query_batch([_request("x")], job_file=job)
+
+    assert json.loads(job.read_text()) == {"batch_id": "batch-1", "fingerprint": fingerprint([_request("x")])}
+
+
+def test_batch_resumes_from_a_matching_job_file_without_resubmitting(tmp_path):
     client, batches = _client({"0": _succeeded('{"choice": "left"}')})
     job = tmp_path / "job"
-    job.write_text("batch-0\n")
+    job.write_text(json.dumps({"batch_id": "batch-0", "fingerprint": fingerprint([_request("x")])}))
 
     client.query_batch([_request("x")], job_file=job)
 
     assert batches.created == []
+
+
+def test_resume_with_different_requests_is_refused(tmp_path):
+    client, batches = _client({})
+    job = tmp_path / "job"
+    job.write_text(json.dumps({"batch_id": "batch-0", "fingerprint": fingerprint([_request("x")])}))
+
+    with pytest.raises(ValueError, match="different requests"):
+        client.query_batch([_request("y")], job_file=job)
+    with pytest.raises(ValueError, match="different requests"):
+        client.query_batch([_request("x"), _request("x")], job_file=job)
+    assert batches.created == [] and job.exists()
+
+
+def test_unreadable_job_file_is_refused(tmp_path):
+    client, _ = _client({})
+    job = tmp_path / "job"
+    job.write_text("batch-0\n")
+
+    with pytest.raises(ValueError, match="not a batch job file"):
+        client.query_batch([_request("x")], job_file=job)
+
+
+def test_fingerprint_changes_with_any_sent_field():
+    base = fingerprint([_request("x")])
+
+    assert base == fingerprint([_request("x")])
+    assert base != fingerprint([QueryRequest("m2", [SystemBlock("rubric", cache=True)], "x", Verdict, 100)])
+    assert base != fingerprint([QueryRequest("m", [SystemBlock("other", cache=True)], "x", Verdict, 100)])
+    assert base != fingerprint([QueryRequest("m", [SystemBlock("rubric", cache=True)], "x", Verdict, 200)])
 
 
 def test_query_sends_the_request_through_messages_parse():

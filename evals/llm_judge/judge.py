@@ -12,7 +12,7 @@ from dotenv import load_dotenv
 from pydantic import BaseModel, Field
 
 from evals.cli import add_config_args, load_configs
-from evals.models import EvalSample, LLMJudgment, RunMeta, Side
+from evals.models import EvalSample, LLMJudgment, OrderVerdict, RunMeta, Side
 from evals.pairs import Pair, check_seasons, doc_ids, render_pair, retrieve_pair, winner
 from evals.run_store import RunStore, load_samples
 from evals.stats import wilson_interval, win_rate_line
@@ -32,16 +32,21 @@ INCONSISTENT = "inconsistent"
 RUBRIC = """You judge news retrieval for a fantasy football start/sit assistant.
 
 You get one player and week, then two lists of news items, FIRST and SECOND.
-Decide which list would better help someone decide whether to start this
-player this week.
+Items both lists contain are shown once under IN BOTH LISTS; FIRST and SECOND
+show only the items unique to each list. Decide which full list (its unique
+items plus the shared ones) would better help someone decide whether to start
+this player this week.
 
 - Most valuable: news on the player's own availability, health, and role.
 - Also useful: teammate news that changes the player's usage (injuries, depth
   chart, workload) and news on the opponent's defense (injuries, key players).
-- Prefer recent items over stale ones.
 - Penalize items that don't bear on this decision (other teams' storylines,
   front-office news, game recaps with nothing on usage or availability).
 - Don't prefer a list just because it has more items.
+- Weigh relevance first and recency second; both count. News goes stale fast,
+  so a somewhat relevant recent item beats a highly relevant item that is out
+  of date. But recency never rescues an irrelevant item: a recent item that
+  doesn't bear on this decision is worth less than an older relevant one.
 - Answer "tie" when both lists are about equally useful.
 
 Give your reason in at most two sentences, then your choice."""
@@ -62,19 +67,23 @@ def _request(pair: Pair, first: Side, judge_model: str) -> QueryRequest:
     )
 
 
-def combine(a_first: JudgeVerdict, b_first: JudgeVerdict) -> tuple[str, str]:
-    """The agreed winner with A-first's reason, or a tie with reason "inconsistent"."""
-    a_winner, b_winner = winner(a_first.choice, "a"), winner(b_first.choice, "b")
-    if a_winner != b_winner:
-        return "tie", INCONSISTENT
-    return a_winner, a_first.reason
+def combine(pair: Pair, a_first: JudgeVerdict, b_first: JudgeVerdict) -> LLMJudgment:
+    """The agreed winner with A-first's reason, or a tie with reason "inconsistent"
+    that keeps both orders' verdicts."""
+    a_order = OrderVerdict(winner=winner(a_first.choice, "a"), reason=a_first.reason)
+    b_order = OrderVerdict(winner=winner(b_first.choice, "b"), reason=b_first.reason)
+    if a_order.winner != b_order.winner:
+        return _record(pair, "tie", INCONSISTENT, a_first=a_order, b_first=b_order)
+    return _record(pair, a_order.winner, a_order.reason)
 
 
 def is_inconsistent(judgment: LLMJudgment) -> bool:
     return judgment.reason == INCONSISTENT
 
 
-def _record(pair: Pair, winner_: str, reason: str | None) -> LLMJudgment:
+def _record(
+    pair: Pair, winner_: str, reason: str | None, **orders: OrderVerdict
+) -> LLMJudgment:
     return LLMJudgment(
         gsis_id=pair.sample.gsis_id,
         cutoff=pair.cutoff.isoformat(timespec="seconds"),
@@ -82,6 +91,7 @@ def _record(pair: Pair, winner_: str, reason: str | None) -> LLMJudgment:
         b=doc_ids(pair.b),
         winner=winner_,
         reason=reason,
+        **orders,
     )
 
 
@@ -95,7 +105,11 @@ class LLMJudge:
     client: LLMClient
 
     def run(
-        self, samples: list[EvalSample], run_dir: Path, sync: bool = False, workers: int = 8
+        self,
+        samples: list[EvalSample],
+        run_dir: Path,
+        sync: bool = False,
+        workers: int = 8,
     ) -> list[LLMJudgment]:
         """Judges every sample not already in the run and appends one record per pair.
         A pair whose calls fail isn't written, so the next run retries it."""
@@ -118,7 +132,11 @@ class LLMJudge:
 
         # Two requests per pair, A first then B first, so position bias shows up.
         judge_model = self.meta.judge_model
-        requests = [_request(pair, first, judge_model) for pair in to_judge for first in ("a", "b")]
+        requests = [
+            _request(pair, first, judge_model)
+            for pair in to_judge
+            for first in ("a", "b")
+        ]
         if sync:
             responses = self.client.query_many(requests, workers, progress=True)
         else:
@@ -126,11 +144,15 @@ class LLMJudge:
 
         for i, pair in enumerate(to_judge):
             a_first, b_first = responses[2 * i : 2 * i + 2]
-            errors = [r.message for r in (a_first, b_first) if isinstance(r, QueryError)]
+            errors = [
+                r.message for r in (a_first, b_first) if isinstance(r, QueryError)
+            ]
             if errors:
-                print(f"judge failed for {pair.sample.full_name}, retried next run: {errors[0]}")
+                print(
+                    f"judge failed for {pair.sample.full_name}, retried next run: {errors[0]}"
+                )
                 continue
-            records.append(_record(pair, *combine(a_first.parsed, b_first.parsed)))
+            records.append(combine(pair, a_first.parsed, b_first.parsed))
 
         store.append_judgments(records)
         return store.judgments(LLMJudgment)
@@ -163,9 +185,15 @@ def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m evals.llm_judge")
     parser.add_argument("samples", type=Path, help="samples JSONL from evals.generate")
     add_config_args(parser)
-    parser.add_argument("-o", "--output", type=Path, required=True, help="run directory (resumable)")
-    parser.add_argument("--sync", action="store_true", help="concurrent calls instead of a batch")
-    parser.add_argument("--workers", type=int, default=8, help="concurrent calls with --sync")
+    parser.add_argument(
+        "-o", "--output", type=Path, required=True, help="run directory (resumable)"
+    )
+    parser.add_argument(
+        "--sync", action="store_true", help="concurrent calls instead of a batch"
+    )
+    parser.add_argument(
+        "--workers", type=int, default=8, help="concurrent calls with --sync"
+    )
     args = parser.parse_args()
 
     base = load_config(args.config)

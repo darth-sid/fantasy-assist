@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from evals.llm_judge import MAX_TOKENS, RUBRIC, JudgeVerdict, LLMJudge, summary_lines
+from evals.llm_judge.judge import MAX_TOKENS, RUBRIC, JudgeVerdict, LLMJudge, summary_lines
 from evals.models import LLMJudgment, RunMeta
 from ffassistant.clients.llm_client import LLMClient, StructuredResponse
 from tests.evals.helpers import CFG, CFG_B, SAMPLES, stub_retrieval
@@ -63,7 +63,9 @@ def test_one_record_per_pair_extending_judgment_with_reason(monkeypatch, tmp_pat
 
     lines = (tmp_path / "run" / "judgments.jsonl").read_text().splitlines()
     assert len(lines) == 2
-    assert set(json.loads(lines[0])) == {"gsis_id", "cutoff", "a", "b", "winner", "reason"}
+    assert set(json.loads(lines[0])) == {
+        "gsis_id", "cutoff", "a", "b", "winner", "reason", "a_first", "b_first",
+    }
 
 
 def test_meta_holds_the_judge_model_once(monkeypatch, tmp_path):
@@ -78,12 +80,16 @@ def test_consistent_preference_wins(monkeypatch, tmp_path):
     results, _ = _run(monkeypatch, tmp_path, prefers_a_item)
 
     assert [(r.winner, r.reason) for r in results] == [("a", "because")] * 2
+    assert (results[0].a_first, results[0].b_first) == (None, None)
 
 
 def test_position_bias_is_flagged_inconsistent(monkeypatch, tmp_path):
     results, _ = _run(monkeypatch, tmp_path, lambda first, second: "first")
 
     assert {(r.winner, r.reason) for r in results} == {("tie", "inconsistent")}
+    # Always picking FIRST: A wins when A is first, B wins when B is first.
+    assert (results[0].a_first.winner, results[0].b_first.winner) == ("a", "b")
+    assert results[0].a_first.reason == results[0].b_first.reason == "because"
 
 
 def test_identical_pairs_are_not_sent(monkeypatch, tmp_path):

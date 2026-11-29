@@ -1,4 +1,4 @@
-"""Terminal judging: show a pair blind and read one arrow keypress."""
+"""Minimal terminal prompts: show a titled block of text and map one keypress to an answer."""
 
 from __future__ import annotations
 
@@ -7,13 +7,17 @@ import sys
 import termios
 import tty
 from collections.abc import Callable
-
-from evals.models import Side
-from evals.pairs import Pair, render_pair
+from dataclasses import dataclass
 
 _ARROWS = {b"\x1b[D": "left", b"\x1b[C": "right", b"\x1b[A": "up", b"\x1b[B": "down"}
-_CHOICES = {"left": "first", "right": "second", "up": "tie", "down": "tie", "q": "quit"}
-_KEYS_HELP = "← first better   → second better   ↑/↓ tie   q quit"
+
+
+@dataclass(frozen=True)
+class Prompt:
+    """Which keys answer a question and what each means, plus the help line shown under it."""
+
+    keys: dict[str, str]  # key name (as read_key returns it) -> answer
+    help: str
 
 
 def read_key() -> str:
@@ -28,13 +32,13 @@ def read_key() -> str:
     return _ARROWS.get(data, data.decode(errors="ignore"))
 
 
-def ask_human(pair: Pair, first: Side, title: str, read_key: Callable[[], str]) -> str:
-    """Shows the pair blind and returns 'first', 'second', 'tie', or 'quit' from one keypress."""
+def ask(title: str, body: str, prompt: Prompt, read_key: Callable[[], str] = read_key) -> str:
+    """Prints the title, body, and help, then returns the answer for the first mapped key."""
     print()
     print(f"=== {title}")
-    print(render_pair(pair, first))
+    print(body)
     print()
-    print(_KEYS_HELP)
-    while (choice := _CHOICES.get(read_key())) is None:
+    print(prompt.help)
+    while (answer := prompt.keys.get(read_key())) is None:
         pass
-    return choice
+    return answer

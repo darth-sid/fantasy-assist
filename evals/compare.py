@@ -11,10 +11,10 @@ from pathlib import Path
 
 from evals.cli import add_config_args, load_configs
 from evals.models import EvalSample, Judgment, RunMeta
-from evals.pairs import check_seasons, doc_ids, retrieve_pair, winner
+from evals.pairs import PICK, check_seasons, doc_ids, render_pair, retrieve_pair, winner
 from evals.run_store import RunStore, load_samples
 from evals.stats import win_rate_line
-from evals.tui import ask_human, read_key
+from evals.tui import ask, read_key
 from ffassistant.config import Config
 
 
@@ -71,7 +71,7 @@ class Comparison:
             return Judgment(**record, winner="tie")
 
         first = self.rng.choice(["a", "b"])
-        choice = ask_human(pair, first, progress, self.read_key)
+        choice = ask(progress, render_pair(pair, first), PICK, self.read_key)
         if choice == "quit":
             return "quit"
         return Judgment(**record, winner=winner(choice, first))

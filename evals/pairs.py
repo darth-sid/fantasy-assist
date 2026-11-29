@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from evals.models import EvalSample, Side
+from evals.tui import Prompt
 from ffassistant.answering.models import ResolvedContext, SourceResult
 from ffassistant.answering.player_context import player_context
 from ffassistant.answering.sources.news import NewsData, NewsEntry, news, news_entry
@@ -102,8 +103,17 @@ def _side_lines(label: str, entries: list[NewsEntry]) -> list[str]:
 
 
 def render_pair(pair: Pair, first: Side) -> str:
-    """The text a judge (human or LLM) sees: the player header, then FIRST and SECOND news."""
-    sides = {"a": pair.a, "b": pair.b}
+    """The text a judge (human or LLM) sees: the player header, the items both lists share
+    (once), then the items only FIRST has and only SECOND has."""
+    shared_ids = set(doc_ids(pair.a)) & set(doc_ids(pair.b))
+    # Shared items in a fixed order, so the block reads the same whichever config goes first.
+    shared = sorted(
+        (e for e in pair.a if e.doc_id in shared_ids), key=lambda e: e.published_at, reverse=True
+    )
+    only = {
+        side: [e for e in entries if e.doc_id not in shared_ids]
+        for side, entries in (("a", pair.a), ("b", pair.b))
+    }
     sample = pair.sample
     header = (
         f"{sample.full_name} ({pair.team} {sample.position}), Week {sample.week} "
@@ -113,15 +123,24 @@ def render_pair(pair: Pair, first: Side) -> str:
         [
             header,
             "",
-            *_side_lines("FIRST", sides[first]),
+            *_side_lines("IN BOTH LISTS", shared),
             "",
-            *_side_lines("SECOND", sides[other(first)]),
+            *_side_lines("FIRST", only[first]),
+            "",
+            *_side_lines("SECOND", only[other(first)]),
         ]
     )
 
 
 def other(side: Side) -> Side:
     return "b" if side == "a" else "a"
+
+
+# A blind pick between the two lists; winner() maps the answer back to a config.
+PICK = Prompt(
+    keys={"left": "first", "right": "second", "up": "tie", "down": "tie", "q": "quit"},
+    help="← first better   → second better   ↑/↓ tie   q quit",
+)
 
 
 def winner(choice: str, first: Side) -> str:
