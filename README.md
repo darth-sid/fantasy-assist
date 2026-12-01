@@ -138,7 +138,8 @@ reviews for the hand checks.
 The judge labels each retrieved item (`player_role`, `own_offense`,
 `opponent_defense`, `game_context`, `unrelated`, and which items repeat the
 same story), and `evals/scoring.yaml` turns labels into each config's score:
-category weights, a recency half-life, and a tie margin. The report shows win
+category weights, a recency half-life, a penalty for each item repeating a
+story already in its own list, and a tie margin. The report shows win
 counts, A's win rate with a 95% interval and sign-test p-value, mean scores,
 and how many items of each category each config retrieved.
 
@@ -148,7 +149,8 @@ The hand checks narrow down a wrong outcome:
   for its category. Low agreement means the judge's rubric needs work.
 - `approval` shows one player's two lists with every label, each item's value
   before and after recency decay, each list's `raw_score` /
-  `recency_adjusted` total, and the decision; press `y` / `n`. High agreement
+  `recency_adjusted` total and `redundant` count, and the decision; press
+  `y` / `n`. High agreement
   with low approval means `scoring.yaml` needs tuning.
 
 The same steps without make:

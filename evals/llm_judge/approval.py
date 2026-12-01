@@ -14,6 +14,7 @@ from evals.llm_judge.scoring import (
     contribution,
     groups,
     load_scoring,
+    redundant,
     scored_winner,
     scores,
 )
@@ -29,7 +30,7 @@ APPROVE = Prompt(keys={"y": "yes", "n": "no", "q": "quit"}, help="y acceptable  
 
 def labels_text(labels: PairLabels, pair: Pair, first: Side, scoring: Scoring) -> str:
     """Each item's label, side (in displayed terms), group, age, and value before and after decay,
-    then each list's total before and after decay, and the decision."""
+    then each list's total before and after decay, its redundant item count, and the decision."""
     shown_as = {first: "FIRST", other(first): "SECOND", "tie": "tie"}
     titles = {entry.doc_id: entry.title for entry in [*pair.a, *pair.b]}
     in_a, in_b = set(labels.a), set(labels.b)
@@ -58,8 +59,12 @@ def labels_text(labels: PairLabels, pair: Pair, first: Side, scoring: Scoring) -
 
     raw = dict(zip(("a", "b"), scores(labels, scoring, decay=False)))
     adjusted = dict(zip(("a", "b"), scores(labels, scoring)))
+    repeats = dict(zip(("a", "b"), redundant(labels)))
     for side in (first, other(first)):
-        lines.append(f"{shown_as[side]}: raw_score={raw[side]:.2f} recency_adjusted={adjusted[side]:.2f}")
+        lines.append(
+            f"{shown_as[side]}: raw_score={raw[side]:.2f} recency_adjusted={adjusted[side]:.2f} "
+            f"redundant={repeats[side]}"
+        )
     lines.append(f"Decision: {shown_as[scored_winner(labels, scoring)]}")
     return "\n".join(lines)
 

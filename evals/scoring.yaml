@@ -8,3 +8,4 @@ weights:
   unrelated: -0.5
 half_life_days: 5  # positive weights halve every this many days before the cutoff
 tie_margin: 0.25  # score differences up to this are a tie
+redundancy_penalty: -0.25  # per item repeating news already in its own list (same_as); not decayed

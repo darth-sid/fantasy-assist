@@ -639,16 +639,20 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
   reliability number. A recheck batch isn't resumable (no job file). `.env`
   is loaded for API credentials.
 - `evals/llm_judge/scoring.py` (code only): `Scoring` (`weights` per
-  category, `half_life_days`, `tie_margin`; unknown keys raise) loaded by
+  category, `half_life_days`, `tie_margin`, `redundancy_penalty`; unknown
+  keys raise) loaded by
   `load_scoring(path=SCORING_PATH)` from `evals/scoring.yaml` (weights 4 / 3
-  / 2 / 1 / -0.5 in category order, half-life 5 days, tie margin 0.25).
+  / 2 / 1 / -0.5 in category order, half-life 5 days, tie margin 0.25,
+  redundancy penalty -0.25).
   `contribution(category, age_days)` = weight x 0.5 ^ (age / half-life) for
   positive weights, age = cutoff - published_at in days; negative weights
   don't decay. `groups(items)` resolves `same_as` transitively
   (union-find); an unlinked item is its own group. `scores(labels,
   scoring, decay=True) -> (A, B)`: per side, the largest contribution among
-  that side's items in each group, summed over groups; full sides are scored,
-  so shared items cancel. `scored_winner`: the higher score, or tie when
+  that side's items in each group, summed over groups, plus
+  `redundancy_penalty` (not decayed) for each `redundant` item, i.e. each
+  item after the first of its group on that side (`redundant(labels) -> (A,
+  B)` counts them); full sides are scored, so shared items cancel. `scored_winner`: the higher score, or tie when
   `|A - B| <= tie_margin`; identical pairs are always a tie. `scores(...,
   decay=False)` scores every item at its full weight; `age_days(labels, item)`.
 - `evals/llm_judge/report.py` (`python -m evals.llm_judge.report
@@ -689,7 +693,8 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
   order: shared, FIRST's, SECOND's) as `[BOTH|FIRST|SECOND] category, group
   k, <age> days old, <weight> -> <decayed value>: title` plus its reason
   (groups numbered in display order), then one line per list,
-  `FIRST: raw_score=… recency_adjusted=…` (totals before and after decay),
+  `FIRST: raw_score=… recency_adjusted=… redundant=…` (totals before and
+  after decay, penalty included in both, and the redundant item count),
   and `Decision: FIRST|SECOND|tie` (from the decayed scores). `y` / `n`
   records `ApprovalJudgment(gsis_id, approved)` in `approval.jsonl`; the
   summary gives the approval rate with a Wilson CI.
@@ -1214,3 +1219,7 @@ The **body is authoritative** (current state); the log is provenance.
   tests). Structure and design live in CLAUDE.md's Current edge, which
   already covered everything the README's structure section said; no
   separate design doc.
+- 2026-11-30 — Redundant sources are penalized: each item that repeats a
+  `same_as` group already in its own list adds `redundancy_penalty` (-0.25,
+  not decayed) to that list's score, on top of the group counting once.
+  Approval shows each list's `redundant=` count.

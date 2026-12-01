@@ -28,7 +28,10 @@ def test_shows_each_items_label_group_reason_and_the_scores(monkeypatch, tmp_pat
     out = capsys.readouterr().out
     assert "[FIRST] player_role, group 1, 0.0 days old, 4 -> 4.00: Title a-item\n      why a-item" in out
     assert "[SECOND] unrelated, group 2, 0.0 days old, -0.5 -> -0.50: Title b-item\n      why b-item" in out
-    assert "FIRST: raw_score=4.00 recency_adjusted=4.00\nSECOND: raw_score=-0.50 recency_adjusted=-0.50\nDecision: FIRST" in out
+    assert (
+        "FIRST: raw_score=4.00 recency_adjusted=4.00 redundant=0\n"
+        "SECOND: raw_score=-0.50 recency_adjusted=-0.50 redundant=0\nDecision: FIRST"
+    ) in out
     assert "y acceptable   n not acceptable" in out
     assert record == ApprovalJudgment(gsis_id="00-1", approved=True)
     assert (run / "approval.jsonl").exists()
@@ -57,6 +60,9 @@ def test_shared_items_and_same_news_groups(monkeypatch, tmp_path, capsys):
     out = capsys.readouterr().out
     assert "[BOTH] player_role, group 1, 0.0 days old, 4 -> 4.00: Title b-item" in out
     assert "[FIRST] player_role, group 1, 0.0 days old, 4 -> 4.00: Title a-item" in out
+    # FIRST repeats the shared story: 4 - 0.25 against SECOND's 4 is within the tie margin.
+    assert "FIRST: raw_score=3.75 recency_adjusted=3.75 redundant=1" in out
+    assert "SECOND: raw_score=4.00 recency_adjusted=4.00 redundant=0" in out
     assert "Decision: tie" in out
 
 
@@ -72,7 +78,7 @@ def test_decay_is_shown_per_item_and_in_the_totals(monkeypatch, tmp_path, capsys
     assert "[FIRST] player_role, group 1, 10.0 days old, 4 -> 1.00: Title a-item" in out
     assert "[SECOND] own_offense, group 2, 0.0 days old, 3 -> 3.00: Title b-item" in out
     # Decay flips the decision: the stale player news loses to fresh teammate news.
-    assert "FIRST: raw_score=4.00 recency_adjusted=1.00\nSECOND: raw_score=3.00 recency_adjusted=3.00" in out
+    assert "FIRST: raw_score=4.00 recency_adjusted=1.00 redundant=0\nSECOND: raw_score=3.00 recency_adjusted=3.00" in out
     assert "Decision: SECOND" in out
 
 

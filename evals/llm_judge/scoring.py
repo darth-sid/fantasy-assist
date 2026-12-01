@@ -29,6 +29,7 @@ class Scoring(BaseModel):
     weights: Weights
     half_life_days: float
     tie_margin: float
+    redundancy_penalty: float
 
 
 def load_scoring(path: Path = SCORING_PATH) -> Scoring:
@@ -64,9 +65,19 @@ def age_days(labels: PairLabels, item: ItemLabel) -> float:
     return age.total_seconds() / 86400
 
 
+def redundant(labels: PairLabels) -> tuple[int, int]:
+    """(A, B): how many of each side's items repeat a same_as group already on that side."""
+    group = groups(labels.items)
+
+    def side(doc_ids: list[str]) -> int:
+        return len(doc_ids) - len({group[doc_id] for doc_id in doc_ids})
+
+    return side(labels.a), side(labels.b)
+
+
 def scores(labels: PairLabels, scoring: Scoring, decay: bool = True) -> tuple[float, float]:
-    """(A, B): per side, the largest contribution among its items in each group, summed over groups.
-    decay=False scores every item as if published at the cutoff."""
+    """(A, B): per side, the largest contribution among its items in each group, summed over groups,
+    plus redundancy_penalty per redundant item. decay=False scores items as if published at the cutoff."""
     if labels.identical:
         return 0.0, 0.0
     group = groups(labels.items)
@@ -82,7 +93,8 @@ def scores(labels: PairLabels, scoring: Scoring, decay: bool = True) -> tuple[fl
             best[g] = max(best.get(g, value[doc_id]), value[doc_id])
         return sum(best.values())
 
-    return side(labels.a), side(labels.b)
+    penalty_a, penalty_b = (n * scoring.redundancy_penalty for n in redundant(labels))
+    return side(labels.a) + penalty_a, side(labels.b) + penalty_b
 
 
 def scored_winner(labels: PairLabels, scoring: Scoring) -> Outcome:

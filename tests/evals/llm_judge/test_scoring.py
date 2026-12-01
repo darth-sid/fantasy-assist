@@ -9,6 +9,7 @@ from evals.llm_judge.scoring import (
     contribution,
     groups,
     load_scoring,
+    redundant,
     scored_winner,
     scores,
 )
@@ -19,6 +20,7 @@ SCORING = Scoring(
     weights=Weights(player_role=4, own_offense=3, opponent_defense=2, game_context=1, unrelated=-0.5),
     half_life_days=5,
     tie_margin=0.25,
+    redundancy_penalty=-0.25,
 )
 
 
@@ -69,7 +71,7 @@ def test_each_group_counts_once_per_side_at_its_largest_contribution():
 
     score_a, score_b = scores(labels, SCORING)
 
-    assert score_a == pytest.approx(4)  # new and old are one group; the fresher one counts
+    assert score_a == pytest.approx(4 - 0.25)  # one group: the fresher counts, the repeat is penalized
     assert score_b == pytest.approx(2 + 1)
 
 
@@ -103,3 +105,14 @@ def test_without_decay_every_item_scores_its_weight():
 
     assert scores(labels, SCORING, decay=False) == (4, 3)
     assert scores(labels, SCORING) == (1, 3)
+
+
+def test_each_repeat_within_a_list_is_penalized_once_and_not_decayed():
+    items = [_label("1"), _label("2", same_as="1", age=10), _label("3", same_as="2", age=10), _label("4")]
+    labels = _labels(["1", "2", "3"], ["2", "4"], items)
+
+    assert redundant(labels) == (2, 0)  # B's 2 and 4 are different news
+    score_a, score_b = scores(labels, SCORING)
+    assert score_a == pytest.approx(4 - 0.5)
+    assert score_b == pytest.approx(4 * 0.25 + 4)
+    assert scores(labels, SCORING, decay=False)[0] == pytest.approx(4 - 0.5)

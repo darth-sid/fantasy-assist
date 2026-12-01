@@ -11,6 +11,7 @@ SCORING = Scoring(
     weights=Weights(player_role=4, own_offense=3, opponent_defense=2, game_context=1, unrelated=-0.5),
     half_life_days=5,
     tie_margin=0.25,
+    redundancy_penalty=-0.25,
 )
 
 
