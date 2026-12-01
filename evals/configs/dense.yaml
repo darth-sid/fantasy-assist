@@ -1,0 +1,3 @@
+# Override for the eval tools: merged over the base --config.
+news:
+  ranker: dense

@@ -19,7 +19,7 @@ news:
   opponent_top_k: 3
   lookback_days: 14
   max_summary_chars: 500
-  ranker: bm25  # "recency" or "bm25"; team and opponent buckets only
+  ranker: bm25  # "recency", "bm25", or "dense"; team and opponent buckets only
   # Placeholders: {player}, {position_words}, {team}, {opponent}
   query_team: >-
     {position_words} role workload targets carries snaps teammate injury questionable out
@@ -27,6 +27,15 @@ news:
   query_opponent: >-
     {opponent} defense injury questionable out returns secondary cornerback safety linebacker
     pass rush starter
+  # Used instead of the two above when ranker is "dense": sentences suit embeddings better.
+  query_team_dense: >-
+    News about the {team} {position_words} that changes how much {player} plays or produces
+    this week: injuries, role and depth chart changes, workload, teammates in or out.
+  query_opponent_dense: >-
+    News about the {opponent} defense this week: injured or returning defenders, secondary
+    and pass rush, players ruled out or questionable.
+  embedding_model: BAAI/bge-small-en-v1.5  # fastembed model; items are embedded at index time
+  embedding_cache_dir: .cache/fastembed  # downloaded models, relative to the repo root
   position_words:
     QB: quarterback passing
     RB: running back rushing backfield

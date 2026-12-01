@@ -124,8 +124,12 @@ environment, or an `ant auth login` profile.
 
 Team and opponent news are ranked by `news.ranker` in `config.yaml`:
 `bm25` (default) ranks by relevance to `news.query_team` /
-`news.query_opponent`, and `recency` takes the newest items, the pre-v1.3
-behavior. Edit the value and rerun with `--debug` to compare: the `---
+`news.query_opponent`, `recency` takes the newest items, the pre-v1.3
+behavior, and `dense` ranks by embedding similarity to
+`news.query_team_dense` / `news.query_opponent_dense`. Dense needs item
+embeddings, which `python -m ffassistant.ingest.index` computes (the
+collector does it for new items; the first run downloads a ~70 MB local
+model into the gitignored `.cache/fastembed`). Compare them blind with `evals/configs/dense.yaml`. Edit the value and rerun with `--debug` to compare: the `---
 News ranking ---` block shows which items each ranker picked and their scores.
 The player's own news is always newest first.
 
@@ -229,7 +233,7 @@ python -m ffassistant.ingest
 
 Each run polls every feed once, adds new items to the SQLite database
 `data/news/news.db` (gitignored), prints a `[<UTC timestamp>]` line and one status line per feed, tags the new items (printing
-`index: tagged N items`, or `index: error: ...` if the roster couldn't load), and exits (non-zero only if every
+`index: tagged N items, embedded M`, or `index: error: ...` if the roster or embedding model couldn't load), and exits (non-zero only if every
 feed failed). It does not loop; schedule it. RotoWire's feed holds only the last
 few updates, so poll often (every 15 minutes or so is safer than hourly).
 

@@ -92,7 +92,8 @@ def poll(cfg: Config) -> int:
                 failures += 1
                 print(f"{source}: error: {e}")
     try:
-        print(f"index: tagged {index(cfg)} items")
+        tagged, embedded = index(cfg)
+        print(f"index: tagged {tagged} items, embedded {embedded}")
     except Exception as e:
         # Untagged items are picked up by the next successful catch-up.
         print(f"index: error: {e}")

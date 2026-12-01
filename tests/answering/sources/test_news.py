@@ -331,3 +331,45 @@ def test_unknown_ranker_is_a_news_error():
 
     assert result.status == "error"
     assert "unknown news ranker: 'nope'" in result.error
+
+
+def _embedded(items: list[NewsItem], tags: list[NewsTags]) -> None:
+    from ffassistant.ingest.index import embedding_text
+    from tests.fake_embedder import FakeEmbedder
+
+    _store(items, tags)
+    with NewsStore(_NEWS_DIR) as store:
+        vectors = FakeEmbedder().documents([embedding_text(i) for i in items])
+        store.set_vectors(CFG.news.embedding_model, {i.doc_id: v for i, v in zip(items, vectors)})
+
+
+def test_dense_ranker_ranks_team_news_by_similarity_to_the_dense_query():
+    items = [
+        _item("cb", title="Rams cornerback injury update"),
+        _item("uniforms", title="Rams unveil throwback uniforms"),
+    ]
+    tags = [_tags(i.doc_id, teams=["LA"]) for i in items]
+    _embedded(items, tags)
+
+    result = news(
+        CTX, "ARI", CUTOFF,
+        with_news(with_news_dir(_NEWS_DIR), ranker="dense", query_team_dense="cornerback injury", team_top_k=1),
+    )
+
+    assert _team_ids(result) == ["cb"]
+    assert result.data.team[0].score > 0
+
+
+def test_dense_ranker_leaves_out_items_not_embedded_yet():
+    _store([_item("t")], [_tags("t", teams=["LA"])])
+
+    result = news(CTX, "ARI", CUTOFF, with_news(with_news_dir(_NEWS_DIR), ranker="dense"))
+
+    assert result.status == "ok" and result.data.team == []
+
+
+def test_dense_ranker_uses_the_dense_query_templates():
+    dense = with_news(ranker="dense").news
+
+    assert news_module.news_query(CTX, "ARI", "team", dense).startswith("News about the LA tight end")
+    assert news_module.news_query(CTX, "ARI", "opponent", dense).startswith("News about the ARI defense")

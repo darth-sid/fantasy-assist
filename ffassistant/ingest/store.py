@@ -1,4 +1,5 @@
-"""The only reader and writer of the news database (data/news/news.db): items and their tags."""
+"""The only reader and writer of the news database (data/news/news.db): items, their tags,
+and their embedding vectors."""
 
 from __future__ import annotations
 
@@ -7,6 +8,8 @@ import sqlite3
 from collections.abc import Iterable
 from datetime import datetime, timezone
 from pathlib import Path
+
+import numpy as np
 
 from ffassistant.ingest.models import NewsItem, NewsTags
 
@@ -29,6 +32,12 @@ CREATE TABLE IF NOT EXISTS tags (
     kind    TEXT NOT NULL,
     value   TEXT NOT NULL,
     PRIMARY KEY (doc_id, kind, value)
+);
+CREATE TABLE IF NOT EXISTS embeddings (
+    doc_id  TEXT NOT NULL REFERENCES items(doc_id),
+    model   TEXT NOT NULL,
+    vector  BLOB NOT NULL,
+    PRIMARY KEY (doc_id, model)
 );
 CREATE INDEX IF NOT EXISTS items_published ON items(published_at);
 CREATE INDEX IF NOT EXISTS tags_lookup ON tags(kind, value);
@@ -88,12 +97,13 @@ class NewsStore:
         player: str | None = None,
         team: str | None = None,
         tagged: bool | None = None,
+        unembedded: str | None = None,
         published_from: datetime | None = None,
         published_before: datetime | None = None,
         fetched_before: datetime | None = None,
     ) -> list[NewsItem]:
         """Stored items matching every given filter, newest published first (ties in insertion order).
-        player / team: tagged with that gsis_id / team abbreviation; tagged: whether the tagger has run."""
+        player/team: tagged with it; tagged: tagger has run; unembedded: no vector for that model yet."""
         where, params = [], []
         if doc_ids is not None:
             ids = list(doc_ids)
@@ -106,6 +116,9 @@ class NewsStore:
         if tagged is not None:
             where.append("tagged = ?")
             params.append(int(tagged))
+        if unembedded is not None:
+            where.append("doc_id NOT IN (SELECT doc_id FROM embeddings WHERE model = ?)")
+            params.append(unembedded)
         for clause, moment in (
             ("published_at >= ?", published_from),
             ("published_at < ?", published_before),
@@ -155,6 +168,24 @@ class NewsStore:
             self._db.execute("DELETE FROM tags")
             self._db.execute("UPDATE items SET tagged = 0")
             self._write_tags(tags)
+
+    def set_vectors(self, model: str, vectors: dict[str, np.ndarray]) -> None:
+        """Stores (or replaces) each item's vector for model, as float32."""
+        rows = [(doc_id, model, np.asarray(v, dtype=np.float32).tobytes()) for doc_id, v in vectors.items()]
+        with self._db:
+            self._db.executemany(
+                "INSERT OR REPLACE INTO embeddings (doc_id, model, vector) VALUES (?, ?, ?)", rows
+            )
+
+    def vectors(self, model: str, doc_ids: Iterable[str]) -> dict[str, np.ndarray]:
+        """The stored vectors for model among doc_ids; items with none are left out."""
+        ids = list(doc_ids)
+        rows = self._db.execute(
+            f"SELECT doc_id, vector FROM embeddings WHERE model = ? "
+            f"AND doc_id IN ({', '.join('?' * len(ids))})",
+            [model, *ids],
+        )
+        return {row["doc_id"]: np.frombuffer(row["vector"], dtype=np.float32) for row in rows}
 
     def _write_tags(self, tags: Iterable[NewsTags]) -> None:
         for entry in tags:

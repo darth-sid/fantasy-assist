@@ -4,13 +4,11 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ffassistant.answering.models import ResolvedContext, SourceResult
-from ffassistant.answering.ranking import BM25Ranker, RankDoc, Ranker, RecencyRanker
+from ffassistant.answering.ranking import BM25Ranker, DenseRanker, RankDoc, Ranker, RecencyRanker
+from ffassistant.clients.embedding_client import get_embedder
 from ffassistant.config import Config, NewsConfig
 from ffassistant.ingest.models import NewsItem
 from ffassistant.ingest.store import NewsStore
-
-_ROTOWIRE_BOILERPLATE = "Visit RotoWire.com for more analysis on this update."
-
 
 @dataclass
 class NewsEntry:
@@ -31,8 +29,8 @@ class NewsData:
     opponent: list[NewsEntry]
 
 
-def _clean_summary(summary: str, max_chars: int) -> str:
-    summary = summary.removesuffix(_ROTOWIRE_BOILERPLATE).rstrip()
+def _clean_summary(item: NewsItem, max_chars: int) -> str:
+    summary = item.body
     if len(summary) > max_chars:
         return summary[:max_chars] + "..."
     return summary
@@ -45,15 +43,18 @@ def news_entry(item: NewsItem, max_chars: int, score: float | None = None) -> Ne
         source=item.source,
         published_at=item.published_at,
         title=item.title,
-        summary=_clean_summary(item.summary, max_chars),
+        summary=_clean_summary(item, max_chars),
         url=item.url,
         score=score,
     )
 
 
 def news_query(ctx: ResolvedContext, opponent: str, bucket: str, cfg: NewsConfig) -> str:
-    """Fills in the team or opponent query template for this player."""
-    template = {"team": cfg.query_team, "opponent": cfg.query_opponent}[bucket]
+    """Fills in the team or opponent query template for this player (the dense pair for dense)."""
+    if cfg.ranker == "dense":
+        template = {"team": cfg.query_team_dense, "opponent": cfg.query_opponent_dense}[bucket]
+    else:
+        template = {"team": cfg.query_team, "opponent": cfg.query_opponent}[bucket]
     return template.format(
         player=ctx.player_name,
         position_words=cfg.position_words.get(ctx.position, ""),
@@ -105,27 +106,29 @@ def news(
             ):
                 buckets[bucket] = [i for i in store.items(**filters, **window) if i.doc_id not in seen]
                 seen |= {i.doc_id for i in buckets[bucket]}
-            in_window = store.items(tagged=True, **window) if seen else []
+            if not seen:
+                return SourceResult(source=source, status="empty", as_of=as_of)
 
-        if not seen:
-            return SourceResult(source=source, status="empty", as_of=as_of)
-
-        # Term weights come from every tagged item in the window, not just one bucket's candidates.
-        corpus = [
-            RankDoc(
-                item.doc_id,
-                f"{item.title} {_clean_summary(item.summary, max_chars)}",
-                _published(item),
-            )
-            for item in in_window
-        ]
-        match news_cfg.ranker:
-            case "recency":
-                ranker: Ranker = RecencyRanker(corpus)
-            case "bm25":
-                ranker = BM25Ranker(corpus)
-            case name:
-                raise ValueError(f"unknown news ranker: {name!r}")
+            # Term weights come from every tagged item in the window, not just one bucket's candidates.
+            corpus = [
+                RankDoc(
+                    item.doc_id,
+                    f"{item.title} {_clean_summary(item, max_chars)}",
+                    _published(item),
+                )
+                for item in store.items(tagged=True, **window)
+            ]
+            match news_cfg.ranker:
+                case "recency":
+                    ranker: Ranker = RecencyRanker(corpus)
+                case "bm25":
+                    ranker = BM25Ranker(corpus)
+                case "dense":
+                    model = news_cfg.embedding_model
+                    vectors = store.vectors(model, [doc.doc_id for doc in corpus])
+                    ranker = DenseRanker(corpus, vectors, get_embedder(model, news_cfg.embedding_cache_dir))
+                case name:
+                    raise ValueError(f"unknown news ranker: {name!r}")
 
         return SourceResult(
             source=source,

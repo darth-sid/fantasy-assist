@@ -100,3 +100,18 @@ def test_failed_replace_keeps_the_old_tags(store):
         store.replace_tags(broken())
 
     assert store.tags() == [_tags("a", teams=["BUF"])]
+
+
+def test_vectors_round_trip_per_model(store):
+    import numpy as np
+
+    store.add_items([_item("a"), _item("b", 1)])
+    store.set_vectors("m1", {"a": np.array([1.0, 0.0]), "b": np.array([0.0, 1.0])})
+    store.set_vectors("m2", {"a": np.array([0.5, 0.5])})
+
+    assert set(store.vectors("m1", ["a", "b", "missing"])) == {"a", "b"}
+    assert store.vectors("m2", ["a"])["a"].tolist() == [0.5, 0.5]
+    assert [i.doc_id for i in store.items(unembedded="m2")] == ["b"]
+
+    store.set_vectors("m1", {"a": np.array([2.0, 2.0])})  # re-embedding replaces
+    assert store.vectors("m1", ["a"])["a"].tolist() == [2.0, 2.0]

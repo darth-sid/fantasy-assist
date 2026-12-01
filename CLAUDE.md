@@ -43,7 +43,14 @@ imports from `answering/`; `ingest/` imports nothing from `resolution/` or
 `answering/`. There is no shared `contracts.py`; each type lives in the stage
 that owns it.
 
-`clients/nflreadpy_client.py` holds all raw nflreadpy access, including
+`clients/embedding_client.py` holds raw fastembed access: `Embedder(model,
+cache_dir)` with `documents(texts)` (passage embeddings) and `query(text)`
+(query embedding, with the model's retrieval prefix), and
+`get_embedder(model, cache_dir)`, cached per process (the first load
+downloads the model into `cache_dir`; fastembed is imported only then).
+Callers pass `news.embedding_cache_dir`. Tests never load it: an autouse fixture in
+`tests/conftest.py` swaps in `tests/fake_embedder.FakeEmbedder` (a hashed
+bag of words). `clients/nflreadpy_client.py` holds all raw nflreadpy access, including
 `get_current_week()` (nflreadpy's default schedule-based lookup, never
 `use_date=True`). LLM access goes through a provider-neutral interface in
 `clients/llm_client.py`: the `LLMClient` ABC. Every call is a `QueryRequest`
@@ -113,10 +120,15 @@ cron), and three sections: `llm` (`LLMConfig`: `provider` `anthropic`,
 `judge_model` is used only by `evals.llm_judge`), `ingest`
 (`IngestConfig`: `feeds`, source name -> URL), and `news` (`NewsConfig`:
 `top_k` 5 (player bucket), `team_top_k` 3, `opponent_top_k` 3,
-`lookback_days` 14, `max_summary_chars` 500, `ranker` `bm25` or `recency`, the
-query templates `query_team` / `query_opponent` (placeholders `{player}`,
-`{position_words}`, `{team}`, `{opponent}`), and `position_words`
-(QB/RB/WR/TE/K -> words for `{position_words}`)). There is no current-week
+`lookback_days` 14, `max_summary_chars` 500, `ranker` `bm25`, `recency`, or
+`dense`, the query templates `query_team` / `query_opponent` (keyword bags for
+BM25) and `query_team_dense` / `query_opponent_dense` (sentences, used when
+`ranker` is `dense`), all with placeholders `{player}`, `{position_words}`,
+`{team}`, `{opponent}`, `position_words` (QB/RB/WR/TE/K -> words for
+`{position_words}`), `embedding_model` (`BAAI/bge-small-en-v1.5`, the
+fastembed model items are embedded with), and `embedding_cache_dir`
+(`.cache/fastembed`, where downloaded models live; resolved against the repo
+root like `news_dir`, gitignored)). There is no current-week
 pin; the current week comes from the schedule at run time. **Loaded once and
 threaded down; nothing reads config from a global.** Each entry point
 (`__main__.py`, `ingest/__main__.py`, the `ingest.index` CLI) calls
@@ -157,8 +169,12 @@ retrieval reads. **Dependency rule:** `ingest/` imports nothing from
   insertion order); `tags(doc_ids=None) -> list[NewsTags]` (tagged items
   only); `set_tags(tags)` (replaces each item's tags and marks it tagged);
   `replace_tags(tags)` (clears all tags and tagged marks, then writes these,
-  in one transaction so a failed rebuild keeps the old tags). Callers pass
-  the config's `news_dir`. `data/` is gitignored.
+  in one transaction so a failed rebuild keeps the old tags);
+  `set_vectors(model, {doc_id: vector})` (float32, replacing any existing
+  vector for that model); `vectors(model, doc_ids) -> {doc_id: vector}`
+  (items with none left out); and the `items(unembedded=model)` filter
+  (items with no vector for that model yet). Callers pass the config's
+  `news_dir`. `data/` is gitignored.
 - `ingest/poll.py`: per feed independently (a failure doesn't stop the
   others) fetches, parses with `feedparser` (malformed-but-has-entries ->
   warning and use them; no entries -> logged), builds `NewsItem`s, skips
@@ -197,10 +213,15 @@ retrieval reads. **Dependency rule:** `ingest/` imports nothing from
   A player's team is their roster team at tagging time, so a traded player's
   old items move only on `--rebuild`.
 - `ingest/index.py` (`python -m ffassistant.ingest.index [--rebuild] [--config path]`):
-  `index(cfg, rebuild=False) -> int`. Default is catch-up: tags
-  `store.items(tagged=False)` and `set_tags`; `--rebuild` re-tags every item
-  and `replace_tags` (after a tagger change, or to pick up roster moves).
-  Prints `tagged N items`.
+  `index(cfg, rebuild=False) -> (tagged, embedded)`. Default is catch-up:
+  tags `store.items(tagged=False)` and `set_tags`, then embeds
+  `store.items(unembedded=news.embedding_model)` and `set_vectors`;
+  `--rebuild` re-tags (`replace_tags`) and re-embeds every item (after a
+  tagger or model change, or to pick up roster moves). Tags are saved before
+  embedding starts, and the model only loads when there's something to
+  embed. `embedding_text(item)` is the title plus `item.body` (the summary
+  without RotoWire's boilerplate), not truncated. Prints `tagged N items,
+  embedded M` (poll prints the same after `index:`).
 - `ingest/migrate.py` (`python -m ffassistant.ingest.migrate [--config
   path]`): one-off import of the old `data/news/items.jsonl` into the
   database (stored doc_ids skipped, so safe to rerun), then `index --rebuild`
@@ -220,7 +241,9 @@ retrieval reads. **Dependency rule:** `ingest/` imports nothing from
   (0 / 1)): append-only, kept forever, no raw XML snapshots. `tags`
   (`doc_id`, `kind` `player` | `team`, `value` gsis_id | abbreviation;
   primary key all three): rebuildable from the items at any time. An item
-  with no mentions is `tagged = 1` with no tag rows. Indexes on
+  with no mentions is `tagged = 1` with no tag rows. `embeddings` (`doc_id`,
+  `model`, `vector` float32 BLOB; primary key `(doc_id, model)`, so a model
+  change keeps the old vectors and is visible). Indexes on
   `items(published_at)` and `tags(kind, value)`.
 - `NewsItem`: `doc_id` (first 16 hex of sha256 of the normalized URL; for
   feeds with an `ID_KEYS` override, of that override's key; RotoWire: `url + "\n" + raw date string`), `url` (stripped,
@@ -376,7 +399,12 @@ ranker `news.ranker` names with a `match` (an unknown name is a news
 `error`). `news` builds one ranker per call and uses it for both the team and the
 opponent query, so the index is never rebuilt between queries.
 `recency.py` `RecencyRanker`: score = publish timestamp, query and corpus
-ignored. `bm25.py` `BM25Ranker` (`bm25s`, default lucene BM25, its English
+ignored. `dense.py` `DenseRanker(corpus, vectors, embedder)`: cosine
+similarity between the embedded query and each candidate's stored vector,
+in numpy; candidates without a vector are left out, and there's no zero
+cutoff, so buckets fill to their cap. `news()` reads the window corpus's
+vectors from the store for `news.embedding_model` and loads the embedder
+(`clients/embedding_client.get_embedder`) only on the `dense` branch. `bm25.py` `BM25Ranker` (`bm25s`, default lucene BM25, its English
 stopwords, the PyStemmer English stemmer on both documents and queries): the
 index is built over the whole corpus, i.e. every tagged item in the lookback
 window across all teams, so term weights come from a larger sample than one
@@ -451,7 +479,7 @@ Working mode: **Build** — the user designs, Claude implements to spec.
 in `tests/evals/helpers.py`). The tools comparing configs take a base
 `--config` (default: the repo `config.yaml`) plus `-a A.yaml -b B.yaml`
 override files merged over it. Override files live in `evals/configs/`
-(`bm25.yaml`, `recency.yaml`, each just `news: {ranker: ...}`);
+(`bm25.yaml`, `recency.yaml`, `dense.yaml`, each just `news: {ranker: ...}`);
 generated files go in gitignored `evals/runs/`. `evals/scoring.yaml` is the
 LLM-label scoring file (below).
 
@@ -1114,6 +1142,13 @@ The **body is authoritative** (current state); the log is provenance.
   (`base.py`, `recency.py`, `bm25.py`), exported from the package; `news()`
   builds the one `news.ranker` names with a `match`. No registry or factory;
   replaces `RANKERS`.
+- 2026-11-29 — Dense ranker (`news.ranker: dense`): local fastembed
+  (`BAAI/bge-small-en-v1.5`, pinned `fastembed==0.9.1`, no torch). Items
+  are embedded at index time into a new `embeddings` table keyed by
+  `(doc_id, model)`; the ranker does cosine similarity in numpy over the
+  stored vectors (no sqlite-vec), with its own sentence-style query
+  templates. The RotoWire boilerplate strip moved to `NewsItem.body` so
+  ingest and answering share it. `evals/configs/dense.yaml` compares it.
 - 2026-11-30 — LLM judge labels items instead of picking a side: one call per
   non-identical pair over the deduped, seeded-shuffled union of both sides,
   without dates or side markers; each item gets one of five categories
@@ -1153,3 +1188,8 @@ The **body is authoritative** (current state); the log is provenance.
 - 2026-11-30 — A root `Makefile` runs an end-to-end LLM eval (`make eval
   WEEK=W A=… B=…`: samples once, labels, report, recheck) plus `report`,
   `agreement`, and `approval` targets on the same run directory.
+- 2026-11-30 — Downloaded embedding models are cached in the repo's
+  gitignored `.cache/fastembed` (`news.embedding_cache_dir`, resolved
+  against the repo root), not fastembed's default under the system temp
+  folder, which macOS can clear and launchd may not share. Kept out of
+  `data/`, which holds data that can't be re-downloaded.

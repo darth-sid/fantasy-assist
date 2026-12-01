@@ -19,6 +19,7 @@ def test_repo_config_loads_with_news_dir_under_repo_root():
     cfg = load_config()
 
     assert cfg.news_dir == REPO_ROOT / "data" / "news"
+    assert cfg.news.embedding_cache_dir == REPO_ROOT / ".cache" / "fastembed"
     assert cfg.news.ranker in {"bm25", "recency"}
 
 

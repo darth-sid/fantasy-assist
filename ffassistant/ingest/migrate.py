@@ -28,4 +28,5 @@ if __name__ == "__main__":
     cfg = load_config(args.config)
     print(f"imported {migrate(cfg.news_dir)} items from {cfg.news_dir / LEGACY_ITEMS}")
     # Tags are derivable from the items, so they're regenerated rather than imported.
-    print(f"tagged {index(cfg, rebuild=True)} items")
+    tagged, embedded = index(cfg, rebuild=True)
+    print(f"tagged {tagged} items, embedded {embedded}")

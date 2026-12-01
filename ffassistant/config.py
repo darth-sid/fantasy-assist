@@ -43,7 +43,16 @@ class NewsConfig(_Section):
     ranker: str
     query_team: str
     query_opponent: str
+    query_team_dense: str
+    query_opponent_dense: str
     position_words: dict[str, str]
+    embedding_model: str
+    embedding_cache_dir: Path
+
+    @field_validator("embedding_cache_dir")
+    @classmethod
+    def _cache_from_repo_root(cls, path: Path) -> Path:
+        return REPO_ROOT / path
 
 
 class Config(_Section):

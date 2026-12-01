@@ -114,7 +114,7 @@ def test_poll_tags_new_items(cfg, feeds, capsys):
     item = _items(cfg)["Parsons & Packers"]
     assert tags[item.doc_id].teams == ["GB"]
     assert set(tags) == {i.doc_id for i in _stored(cfg)}
-    assert "index: tagged 4 items" in capsys.readouterr().out
+    assert "index: tagged 4 items, embedded 4" in capsys.readouterr().out
 
 
 def test_gazetteer_failure_keeps_items_and_reports(cfg, feeds, monkeypatch, capsys):

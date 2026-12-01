@@ -1,7 +1,7 @@
 import ffassistant.ingest.index as index_module
 from ffassistant.ingest.store import NewsStore
 from ffassistant.ingest.gazetteer import Gazetteer
-from ffassistant.ingest.index import index
+from ffassistant.ingest.index import embedding_text, index
 from ffassistant.config import Config
 from ffassistant.ingest.models import NewsItem, NewsTags
 from tests.helpers import with_news_dir
@@ -37,12 +37,30 @@ def _setup(monkeypatch, tmp_path) -> Config:
 def test_catch_up_tags_only_untagged_items(monkeypatch, tmp_path):
     cfg = _setup(monkeypatch, tmp_path)
 
-    assert index(cfg) == 1
+    assert index(cfg) == (1, 2)  # tags b only; embeds both, since neither had a vector
     assert {t.doc_id: t.teams for t in _tags(tmp_path)} == {"a": ["OLD"], "b": ["BUF"]}
 
 
 def test_rebuild_retags_everything(monkeypatch, tmp_path):
     cfg = _setup(monkeypatch, tmp_path)
 
-    assert index(cfg, rebuild=True) == 2
+    assert index(cfg, rebuild=True) == (2, 2)
     assert [(t.doc_id, t.teams) for t in _tags(tmp_path)] == [("a", ["LV"]), ("b", ["BUF"])]
+
+
+def test_catch_up_embeds_only_items_without_a_vector(monkeypatch, tmp_path):
+    cfg = _setup(monkeypatch, tmp_path)
+    index(cfg)
+
+    assert index(cfg) == (0, 0)
+    with NewsStore(tmp_path) as store:
+        vectors = store.vectors(cfg.news.embedding_model, ["a", "b"])
+    assert set(vectors) == {"a", "b"} and vectors["a"].dtype == "float32"
+
+
+def test_embedding_text_is_title_and_summary_without_boilerplate():
+    item = _item("a", "Raiders win").model_copy(
+        update={"summary": "Big night. Visit RotoWire.com for more analysis on this update."}
+    )
+
+    assert embedding_text(item) == "Raiders win. Big night."
