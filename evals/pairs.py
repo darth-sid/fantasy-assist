@@ -1,16 +1,19 @@
-"""One sample's news under configs A and B as two flat lists, retrieved live or rebuilt from doc_ids."""
+"""One sample's news under configs A and B as two flat lists, retrieved live or rebuilt from doc_ids,
+plus the roster context (starters and usage) both judges see."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 
 from evals.models import EvalSample, Side
 from evals.tui import Prompt
+from ffassistant.answering.context import render_team_context
 from ffassistant.answering.models import ResolvedContext, SourceResult
 from ffassistant.answering.player_context import player_context
 from ffassistant.answering.sources.news import NewsData, NewsEntry, news, news_entry
 from ffassistant.answering.sources.schedule import news_cutoff, schedule, target_week
+from ffassistant.answering.sources.team_context import team_context
 from ffassistant.config import Config
 from ffassistant.ingest.store import NewsStore
 from ffassistant.resolution.models import ValidPlayer
@@ -18,7 +21,7 @@ from ffassistant.resolution.models import ValidPlayer
 
 @dataclass
 class Pair:
-    """Both configs' news for one sample, plus the player header shown above it."""
+    """Both configs' news for one sample, plus the player header and roster context shown above it."""
 
     sample: EvalSample
     team: str
@@ -26,6 +29,7 @@ class Pair:
     cutoff: datetime
     a: list[NewsEntry]
     b: list[NewsEntry]
+    roster_lines: list[str] = field(default_factory=list)  # starters and usage, as the answer sees them
 
     @property
     def identical(self) -> bool:
@@ -52,6 +56,13 @@ def _context(sample: EvalSample, cfg: Config) -> tuple[ResolvedContext, str, dat
     return ctx, opponent, cutoff
 
 
+def _roster_lines(ctx: ResolvedContext, opponent: str, cutoff: datetime) -> list[str]:
+    grounding = team_context(ctx, opponent, cutoff)
+    if grounding.status == "error":
+        return [f"Team context failed to load: {grounding.error}"]
+    return render_team_context(grounding.data, ctx.player_name, ctx.scoring_format)
+
+
 def _flat(result: SourceResult[NewsData]) -> list[NewsEntry]:
     # Buckets are a retrieval design choice; eval judges one list, in retrieved order.
     if result.status != "ok":
@@ -73,7 +84,8 @@ def retrieve_pair(sample: EvalSample, cfg_a: Config, cfg_b: Config) -> Pair | No
     if errors:
         print(f"skipped {sample.full_name}: news failed to load: {errors[0]}")
         return None
-    return Pair(sample, ctx.team, opponent, cutoff, _flat(results[0]), _flat(results[1]))
+    roster = _roster_lines(ctx, opponent, cutoff)
+    return Pair(sample, ctx.team, opponent, cutoff, _flat(results[0]), _flat(results[1]), roster)
 
 
 def rebuild_pair(sample: EvalSample, a: list[str], b: list[str], cfg: Config) -> Pair | None:
@@ -90,7 +102,8 @@ def rebuild_pair(sample: EvalSample, a: list[str], b: list[str], cfg: Config) ->
         print(f"skipped {sample.full_name}: a recorded item is missing from the news store")
         return None
     entries = lambda ids: [news_entry(items[doc_id], cfg.news.max_summary_chars) for doc_id in ids]
-    return Pair(sample, ctx.team, opponent, cutoff, entries(a), entries(b))
+    roster = _roster_lines(ctx, opponent, cutoff)
+    return Pair(sample, ctx.team, opponent, cutoff, entries(a), entries(b), roster)
 
 
 def _side_lines(label: str, entries: list[NewsEntry]) -> list[str]:
@@ -134,11 +147,14 @@ def render_pair(pair: Pair, first: Side) -> str:
 
 
 def render_items(pair: Pair, shown: list[NewsEntry]) -> str:
-    """Items as the LLM judge sees them: the player header, then the items numbered, without dates or sides."""
+    """Items as the LLM judge sees them: the player header, the roster context, then the items
+    numbered, without dates or sides."""
     sample = pair.sample
     lines = [
         f"{sample.full_name} ({pair.team} {sample.position}), Week {sample.week} vs {pair.opponent}",
         "",
+        *pair.roster_lines,
+        *([""] if pair.roster_lines else []),
     ]
     for i, entry in enumerate(shown, 1):
         text = f"{entry.title}. {entry.summary}" if entry.summary else entry.title

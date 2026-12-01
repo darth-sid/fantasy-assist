@@ -34,8 +34,13 @@ MAX_TOKENS = 4096
 
 RUBRIC = """You label news items for a fantasy football start/sit assistant.
 
-You get one player and the week's game, then a numbered list of news items.
-Give every item exactly one category, for this player and this week:
+You get one player and the week's game, their offense's and the opponent
+defense's current starters with this season's usage, then a numbered list of
+news items. Give every item exactly one category, for this player and this
+week. Judge who matters from the starters block, not from what you remember
+about a player: a starter with a big role this season matters even if you've
+barely heard of them, and a famous name with a small role doesn't.
+
 
 1. player_role: directly changes the player's availability, health, or role
    this week: injury status, practice participation, depth chart, snap,

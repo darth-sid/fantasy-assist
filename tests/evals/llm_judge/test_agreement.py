@@ -20,10 +20,11 @@ def test_one_item_at_a_time_as_the_judge_saw_it(monkeypatch, tmp_path, capsys):
     records = _check(tmp_path, ["1", "5"]).run(run, n=2)
 
     out = capsys.readouterr().out
-    assert "Joe Burrow (CIN QB), Week 11 vs PIT\n\n1. espn: Title " in out
+    assert "Joe Burrow (CIN QB), Week 11 vs PIT\n\nCIN offense starters" in out
+    assert "  LCB Joey Porter Jr.: 10 games — Out (Knee)\n\n1. espn: Title " in out
     assert "1 player_role   2 own_offense" in out
     # Blind: no labels, reasons, sides, or dates.
-    assert not {"why", "FIRST", "SECOND", "2026"} & set(out.replace(":", " ").split())
+    assert "why" not in out and "FIRST" not in out and "2026-11-18" not in out
     assert {r.doc_id for r in records} == {"a-item", "b-item"}
     assert (run / "agreement.jsonl").exists()
 

@@ -12,6 +12,7 @@ from ffassistant.answering.sources.injuries import injuries
 from ffassistant.answering.sources.news import NewsEntry, news, news_query
 from ffassistant.answering.sources.recent_stats import recent_stats
 from ffassistant.answering.sources.schedule import news_cutoff, schedule, target_week
+from ffassistant.answering.sources.team_context import team_context
 from ffassistant.clients.llm_client import QueryRequest, SystemBlock, get_llm_client
 from ffassistant.config import Config, NewsConfig
 from ffassistant.resolution.models import ValidatedRequest
@@ -38,6 +39,10 @@ _SYSTEM_PROMPT = """Answer the user's fantasy football question using only the p
 - Team and opponent news are context (teammate availability, opposing
   defenders). Don't let them outweigh the player's own news and production.
   Cite them the same way.
+- The offense and defense starter blocks are this season's depth charts and
+  usage. Trust them over what you remember about a player's reputation: a
+  breakout player with a big role matters even if you've barely heard of
+  them, and a famous name with a small role doesn't.
 """
 
 
@@ -57,6 +62,7 @@ def gather_inputs(
         )
         sched = schedule(ctx)
         cutoff = news_cutoff(sched, ctx.week, now)
+        opponent = target_week(sched, ctx.week).opponent if cutoff is not None else None
         inputs.append(
             PlayerInputs(
                 ctx=ctx,
@@ -64,11 +70,10 @@ def gather_inputs(
                 schedule=sched,
                 defense=defense(ctx),
                 injuries=injuries(ctx),
-                news=(
-                    news(ctx, target_week(sched, ctx.week).opponent, cutoff, cfg)
-                    if cutoff is not None
-                    else None
-                ),
+                news=news(ctx, opponent, cutoff, cfg) if cutoff is not None else None,
+                team_context=team_context(ctx, opponent, cutoff)
+                if cutoff is not None
+                else None,
             )
         )
     return inputs
@@ -79,7 +84,11 @@ def _citations(cited_doc_ids: list[str], players: list[PlayerInputs]) -> list[Ci
         item.doc_id: item
         for inputs in players
         if inputs.news is not None and inputs.news.status == "ok"
-        for bucket in (inputs.news.data.player, inputs.news.data.team, inputs.news.data.opponent)
+        for bucket in (
+            inputs.news.data.player,
+            inputs.news.data.team,
+            inputs.news.data.opponent,
+        )
         for item in bucket
     }
     return [
@@ -89,7 +98,9 @@ def _citations(cited_doc_ids: list[str], players: list[PlayerInputs]) -> list[Ci
     ]
 
 
-def _ranking_lines(label: str, ranker: str, query: str, entries: list[NewsEntry]) -> list[str]:
+def _ranking_lines(
+    label: str, ranker: str, query: str, entries: list[NewsEntry]
+) -> list[str]:
     lines = [f"{label} ({ranker}): {query}"]
     for entry in sorted(entries, key=lambda e: e.score, reverse=True):
         lines.append(f"  {entry.score:.2f}  {entry.published_at[:10]}  {entry.title}")
@@ -110,7 +121,9 @@ def _print_news_ranking(players: list[PlayerInputs], news_cfg: NewsConfig) -> No
         ranker = news_cfg.ranker
         team_query = news_query(ctx, opponent, "team", news_cfg)
         opponent_query = news_query(ctx, opponent, "opponent", news_cfg)
-        lines = _ranking_lines(f"{ctx.team} team news", ranker, team_query, result.data.team)
+        lines = _ranking_lines(
+            f"{ctx.team} team news", ranker, team_query, result.data.team
+        )
         lines += _ranking_lines(
             f"Opponent ({opponent}) news", ranker, opponent_query, result.data.opponent
         )
@@ -120,7 +133,10 @@ def _print_news_ranking(players: list[PlayerInputs], news_cfg: NewsConfig) -> No
 
 
 def answer(
-    validated: ValidatedRequest, cfg: Config, debug: bool = False, now: datetime | None = None
+    validated: ValidatedRequest,
+    cfg: Config,
+    debug: bool = False,
+    now: datetime | None = None,
 ) -> Answer:
     players = gather_inputs(validated, cfg, now)
     context = render_context(validated, players, cfg)
@@ -137,7 +153,7 @@ def answer(
             system=[SystemBlock(text=_SYSTEM_PROMPT)],
             user_content=context,
             output_model=GeneratedAnswer,
-            max_tokens=2048,
+            max_tokens=8192,
         )
     ).parsed
     return Answer(

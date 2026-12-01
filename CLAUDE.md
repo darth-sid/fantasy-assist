@@ -51,7 +51,8 @@ cache_dir)` with `documents(texts)` (passage embeddings) and `query(text)`
 downloads the model into `cache_dir`; fastembed is imported only then).
 Callers pass `news.embedding_cache_dir`. Tests never load it: an autouse fixture in
 `tests/conftest.py` swaps in `tests/fake_embedder.FakeEmbedder` (a hashed
-bag of words). `clients/nflreadpy_client.py` holds all raw nflreadpy access, including
+bag of words). `clients/nflreadpy_client.py` holds all raw nflreadpy access
+(`load_depth_charts`, `load_snap_counts`, and `load_players` among the loaders), including
 `get_current_week()` (nflreadpy's default schedule-based lookup, never
 `use_date=True`). LLM access goes through a provider-neutral interface in
 `clients/llm_client.py`: the `LLMClient` ABC. Every call is a `QueryRequest`
@@ -304,8 +305,8 @@ drops the duplicate silently.
 `answering/models.py` holds `ResolvedContext` (`player_id`, `player_name`,
 `team`, `position`, `roster_status`, `season`, `week`, `scoring_format`),
 `SourceResult[T]`, `PlayerInputs(ctx, recent_stats, schedule, defense,
-injuries, news)` (`news: SourceResult[NewsData] | None`, None when not fetched
-because of a target-week BYE or a schedule that isn't `ok`), `Citation`
+injuries, news, team_context)` (`news` and `team_context` are None when not
+fetched because of a target-week BYE or a schedule that isn't `ok`), `Citation`
 (`doc_id`, `title`, `published_at`, `url`; decoupled from `NewsEntry`, with
 the adapter `Citation.from_news_entry` living alongside it in the models), and
 `Answer`.
@@ -337,7 +338,33 @@ the `SourceResult` envelope (`source`, `status`, `as_of`, `data`, `error`).
 - `recent_stats.py` (`RecentStatsData`): REG games strictly before `ctx.week`,
   every game stamped with `"fantasy_points"` (standard) and
   `"fantasy_points_ppr"` regardless of position, alongside position-specific raw
-  stats.
+  stats, plus `target_share` (WR / TE / RB) and `snap_pct` (offense share,
+  from `snaps.snap_pcts`, when the game has one).
+- `snaps.py`: `snap_pcts(season)` → REG `gsis_id`, `week`, `offense_pct`,
+  `defense_pct` (fractions). Snap counts are keyed by PFR id, so they're
+  joined to `gsis_id` through `load_players()`' `pfr_id` (2,055 of 2,058
+  2026 players match; the rest have no snap share).
+- `team_context.py` (`TeamContextData`: `week`, `subject_slot`, `offense`,
+  `defense`, each a `TeamUnit(team, depth_as_of, players)` of
+  `TeamPlayer(slot, name, usage, injury)`): `team_context(ctx, opponent,
+  cutoff)` grounds the LLMs in this season, since a breakout player may mean
+  nothing to them and a famous name may have a small role. From each team's
+  last depth chart snapshot before `cutoff` (the news cutoff, so evals stay
+  frozen): the player's offense QB1, RB1, RB2, WR1-WR3 (WR ranks run across
+  all receivers), TE1, and the line (LT, LG, C, RG, RT; slots named without
+  a rank), the player left out but their slot kept as
+  `subject_slot`; and the opponent's base-defense rank-1 starters plus the
+  nickel back. `summarize(games, group) -> Usage` (`games`, `points_pg`
+  (standard, PPR; None for linemen and defenders), `rates` (`Rate(label, season, last3,
+  share)`), `totals`) over REG games before `ctx.week` (a game = a stat row or
+  snaps on that side; missing stats count 0, a stat no game has is left out;
+  last 3 = the player's last 3 games): WR / TE target share and targets/g,
+  RB carries/g and targets/g, QB points only, linemen nothing, plus snap
+  share; defenders get
+  snap share and season sacks, QB hits, INT, PD. `injury` is this week's
+  designation (`Out (Knee)`), None when not designated. Known leak: the
+  injury report isn't timestamped, so a frozen eval can see a later
+  designation (same as `injuries.py`). Not fetched when news isn't.
 - `schedule.py` (`ScheduleData`): `team` plus one `ScheduleWeek` (`week`,
   `opponent`, `home`, `played`, `kickoff`) per week 1..`ctx.week`, from that
   season's REG games involving `ctx.team`. `opponent=None` means bye; `played`
@@ -462,7 +489,16 @@ unavailable: defense failed to load: <error>` / `Matchup unavailable: no
 points-allowed data for WRs before Week 7` for defense `error`/`empty`;
 `Matchup unavailable: no games found for <TEAM> defense` when the opponent has
 no row; and `Matchup unavailable for kickers ...` when `ctx.position == "K"`.
-After the matchup lines (and after the schedule failure / matchup line in the
+After the matchup lines comes the roster context, `render_team_context(data,
+player_name, scoring_format)` (shared with evals): `<TEAM> offense starters,
+<player> is WR1 (depth chart 2026-11-27):` then one `  WR2 <name>: 14.0 PPR
+pts/g in 10 games; target share 21% (last 3: 24%); 7.5 targets/g (last 3:
+8.3); snaps 88% (last 3: 91%) — Questionable (Hamstring)` line per starter
+(`usage_text`; points in the request's format), then `<OPP> defense starters
+(...)` with `  LCB <name>: 11 games; snaps 97% (last 3: 97%); 0 sacks, 0 QB
+hits, 1 INT, 3 PD`; `<TEAM> offense starters: no depth chart before the news
+cutoff` without a snapshot; `Team context failed to load: <error>` on error.
+Then (and after the schedule failure / matchup line in the
 stats-only fallback) come the news lines: `News (most recent first, before
 2026-11-15 18:00 UTC, last 14 days):`, then three groups in order, `About
 <player name>:`, `<TEAM> team news:`, `Opponent (<OPP>) news:`, each followed
@@ -470,7 +506,10 @@ by one `- [<doc_id>] 2026-11-13 21:30 UTC, rotowire: <title>. <summary>` line
 per item (title only when the summary is empty) or `- none`; `No news found in the 14 days before <cutoff>` (`empty`); `News
 failed to load: <error>` (`error`); `News unavailable: schedule failed to load,
 so no safe cutoff` when not fetched because the schedule isn't `ok`; nothing on
-a target-week BYE.
+a target-week BYE. Before the per-week stat lines, a skill player gets
+`Season before Week 7: 15.0 PPR pts/g in 4 games; target share 28% (last 3:
+30%); ...` (`summarize` over their own games); per-week lines show
+`target_share` and `snap_pct` as percentages.
 Kickers get raw stats with no points value plus one `fantasy points unavailable
 for kickers ...` line, since nflverse doesn't score kicking. `status="empty"`
 and `status="error"` render as explicit lines — a player never silently
@@ -549,8 +588,10 @@ context and schedule, cutoff = `news_cutoff(schedule, week, as_of)`, and runs
 `news(..., fetched_before=as_of)` under both configs, so every session judges
 exactly the same items; None, with a printed reason, on a bye, no schedule, or
 a news error (the sample is skipped, and a rerun retries it). `Pair`: `sample`,
-`team`, `opponent`, `cutoff`, `a`, `b` (the flat lists), and `identical`
-(same doc_ids in the same order). `doc_ids(entries)`; `rebuild_pair(sample, a,
+`team`, `opponent`, `cutoff`, `a`, `b` (the flat lists), `roster_lines` (the
+answer's roster context for that player and cutoff, `render_team_context`, or
+a failed-to-load line; built by both `retrieve_pair` and `rebuild_pair`), and
+`identical` (same doc_ids in the same order). `doc_ids(entries)`; `rebuild_pair(sample, a,
 b, cfg)` rebuilds a pair from recorded doc_ids via the news store and
 `news.news_entry`, recomputing team / opponent / cutoff from the schedule
 (None, with a reason, if an item is gone); `render_pair(pair, first)` is the
@@ -559,8 +600,9 @@ both lists share, shown once under IN BOTH LISTS (newest first, so the block
 is the same whichever config goes first), then only FIRST's unique items and
 only SECOND's (no config names). compare and the approval check show this.
 `render_items(pair, entries)` is the LLM judge's view: the header (no
-cutoff) and the items numbered, without dates or sides; the agreement check
-shows one item this way, so you see it as the judge did. `winner(choice,
+cutoff), the `roster_lines`, and the items numbered, without publish dates or
+sides; the agreement check shows one item this way, so you see it as the
+judge did. `winner(choice,
 first)` maps first / second / tie back to a / b / tie; `check_seasons` (a
 sample season that differs from a config's raises).
 
@@ -614,13 +656,14 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
   `LLMJudge(cfg_a, cfg_b, meta, client, rng).run(samples, run_dir, sync,
   workers)`: identical pairs are recorded without a call (no items); every
   other pair is one request. Its input (`render_items`) is a header (player,
-  team, position, week, opponent) then the union of both sides, deduped by
+  team, position, week, opponent), the roster context, then the union of both sides, deduped by
   `doc_id`, shuffled with `random.Random(gsis_id)` (`shown_items`; seeded so
   a rerun sends the same requests and can resume a batch), numbered 1..n,
   each `source: title. summary`. No publish dates (recency is applied in
   code, so showing them would count it twice) and no side markers. The
-  `RUBRIC` (cached system block) defines the five categories for this player
-  and week (pick the first that applies) and `same_as` (an earlier id
+  `RUBRIC` (cached system block) tells it to judge who matters from the
+  starters block, not its memory of a player, defines the five categories
+  for this player and week (pick the first that applies) and `same_as` (an earlier id
   reporting the same news from another outlet or wording; a later update on
   the same subject is not `same_as`). Output schema `JudgeLabels(items:
   list[ItemVerdict(id, category, same_as, reason)])`, `MAX_TOKENS = 4096`.
@@ -688,8 +731,8 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
 - `evals/llm_judge/approval.py` (`python -m evals.llm_judge.approval
   evals/runs/<llm run> -n 20 [--scoring PATH] [--config path]`): not blind,
   per player (a unit is the pair). `ApprovalCheck(cfg, ..., scoring=)` picks
-  which config shows as FIRST at random, shows the pair, then
-  `labels_text(labels, pair, first, scoring)`: each item (in the pair's
+  which config shows as FIRST at random, shows the pair, the roster context,
+  then `labels_text(labels, pair, first, scoring)`: each item (in the pair's
   order: shared, FIRST's, SECOND's) as `[BOTH|FIRST|SECOND] category, group
   k, <age> days old, <weight> -> <decayed value>: title` plus its reason
   (groups numbered in display order), then one line per list,
@@ -713,8 +756,10 @@ prompts and output schemas live in the calling stage modules:
    Its output is untrusted until `resolution/validate.py` checks it.
 2. `answering/generate.py` — **makes the start/sit decision.** Gets the rendered
    context (request, unresolved mentions, per-player name interpretation,
-   roster status, injury report, schedule, matchup, player/team/opponent news, and recent stats) and returns the `Answer` envelope.
-   Model: `llm.answer_model`. The system prompt tells it to say plainly when
+   roster status, injury report, schedule, matchup, roster context (starters
+   and usage), player/team/opponent news, and recent stats) and returns the `Answer` envelope.
+   Model: `llm.answer_model`, `max_tokens` 8192 (thinking counts toward it;
+   2048 cut answers off once the roster context grew the prompt). The system prompt tells it to say plainly when
    a player's data is missing or failed to load rather than fill the gap, that
    a player on bye in the target week cannot score, that a player marked `Out`
    or on a reserve or PUP list will not play (`Doubtful` unlikely, `Questionable`
@@ -726,7 +771,9 @@ prompts and output schemas live in the calling stage modules:
    context; others are dropped after generation), and flags news that conflicts
    with the injury report, favoring whichever is more recent. Team and opponent
    news are context (teammate availability, opposing defenders) that shouldn't
-   outweigh the player's own news and production, cited the same way.
+   outweigh the player's own news and production, cited the same way. The
+   starter blocks are this season's depth charts and usage, to be trusted over
+   its memory of a player's reputation.
 
 ## Data Sources
 
@@ -1223,3 +1270,16 @@ The **body is authoritative** (current state); the log is provenance.
   `same_as` group already in its own list adds `redundancy_penalty` (-0.25,
   not decayed) to that list's score, on top of the group counting once.
   Approval shows each list's `redundant=` count.
+- 2026-11-30 — Roster context grounds the answer and the judge in this
+  season, since the LLMs' training data misjudges breakouts and fading
+  veterans: the player's offense starters (QB1, RB1-2, WR1-3, TE1, the
+  offensive line with snap share only, the player left out) and the opponent's base defense starters plus the nickel
+  back, from the last depth chart before the news cutoff, each with this
+  week's injury designation and season plus last-3-games usage (offense:
+  points per game, target share and targets, carries, snaps; defense: snaps,
+  sacks, QB hits, INT, PD). Snap counts join to gsis_id through the
+  `load_players` crosswalk, not names. The player's own stat lines gain
+  target share and snap share plus a season summary line. The judge's input
+  and the approval view show the same block; the rubric says to trust it
+  over memory (new `rubric_version`). Injury designations can leak into
+  frozen evals, as they already did.

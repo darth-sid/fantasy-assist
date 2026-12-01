@@ -9,6 +9,7 @@ from ffassistant.answering.sources.injuries import InjuryData
 from ffassistant.answering.sources.news import NewsData, NewsEntry
 from ffassistant.answering.sources.recent_stats import GameLine, RecentStatsData
 from ffassistant.answering.sources.schedule import ScheduleData, ScheduleWeek
+from ffassistant.answering.sources.team_context import TeamContextData, TeamUnit, Usage, summarize
 from ffassistant.config import Config
 from ffassistant.resolution.models import ValidatedRequest
 
@@ -26,6 +27,9 @@ _ROSTER_STATUS_MEANINGS = {
 }
 # Reserve-list players drop off the injury report, so "not on the report" would read as healthy.
 _UNAVAILABLE_STATUSES = {"RES", "PUP"}
+# Per-game stats that are fractions, shown as percentages.
+_SHARE_KEYS = {"target_share", "snap_pct"}
+_SUMMARY_GROUPS = {"QB", "RB", "WR", "TE"}
 _CURLY_QUOTES = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"'})
 
 
@@ -50,8 +54,65 @@ def _game_line(game: GameLine, scoring_format: str, is_kicker: bool, venue: str 
         stats[f"fantasy_points ({scoring_format})"] = _points_for_format(
             game.stats["fantasy_points"], game.stats["fantasy_points_ppr"], scoring_format
         )
-    rendered = ", ".join(f"{name}={value:g}" for name, value in stats.items())
+    rendered = ", ".join(
+        f"{name}={value:.0%}" if name in _SHARE_KEYS else f"{name}={value:g}" for name, value in stats.items()
+    )
     return f"Week {game.week} {venue} {game.opponent}: {rendered}"
+
+
+def usage_text(usage: Usage, scoring_format: str) -> str:
+    """One player's season usage, e.g. '14.2 PPR pts/g in 10 games; target share 21% (last 3: 24%); ...'."""
+    if usage.games == 0:
+        return "no games this season"
+    parts = [f"{usage.games} games"]
+    if usage.points_pg is not None:
+        points = _points_for_format(*usage.points_pg, scoring_format)
+        parts = [f"{points:.1f} {scoring_format} pts/g in {usage.games} games"]
+    for rate in usage.rates:
+        if rate.share:
+            parts.append(f"{rate.label} {rate.season:.0%} (last 3: {rate.last3:.0%})")
+        else:
+            parts.append(f"{rate.season:.1f} {rate.label} (last 3: {rate.last3:.1f})")
+    if usage.totals:
+        parts.append(", ".join(f"{value:g} {label}" for label, value in usage.totals))
+    return "; ".join(parts)
+
+
+def _unit_lines(header: str, unit: TeamUnit, scoring_format: str) -> list[str]:
+    if unit.depth_as_of is None:
+        return [f"{header}: no depth chart before the news cutoff"]
+    lines = [f"{header} (depth chart {unit.depth_as_of}):"]
+    for player in unit.players:
+        injury = f" — {player.injury}" if player.injury else ""
+        lines.append(f"  {player.slot} {player.name}: {usage_text(player.usage, scoring_format)}{injury}")
+    return lines
+
+
+def render_team_context(data: TeamContextData, player_name: str, scoring_format: str) -> list[str]:
+    """The player's offense and the opponent's defense starters with this season's usage (stats before
+    the target week; last 3 = each player's last 3 games)."""
+    slot = f", {player_name} is {data.subject_slot}" if data.subject_slot else ""
+    return [
+        *_unit_lines(f"{data.offense.team} offense starters{slot}", data.offense, scoring_format),
+        *_unit_lines(f"{data.defense.team} defense starters", data.defense, scoring_format),
+    ]
+
+
+def _team_context_lines(
+    ctx: ResolvedContext, team_context: SourceResult[TeamContextData] | None
+) -> list[str]:
+    if team_context is None:
+        return []
+    if team_context.status == "error":
+        return [f"Team context failed to load: {team_context.error}"]
+    return render_team_context(team_context.data, ctx.player_name, ctx.scoring_format)
+
+
+def _season_summary_lines(ctx: ResolvedContext, stats: SourceResult[RecentStatsData]) -> list[str]:
+    if stats.status != "ok" or stats.data.position not in _SUMMARY_GROUPS:
+        return []
+    usage = summarize([game.stats for game in stats.data.games], stats.data.position)
+    return [f"Season before Week {ctx.week}: {usage_text(usage, ctx.scoring_format)}"]
 
 
 def _venue(week: ScheduleWeek) -> str:
@@ -212,11 +273,13 @@ def _render_player(inputs: PlayerInputs, mention: str, lookback_days: int) -> li
         weeks = {week.week: week for week in sched.data.weeks}
         lines.append(_target_week_line(weeks[ctx.week]))
         lines.extend(_matchup_lines(ctx, sched, inputs.defense))
+        lines.extend(_team_context_lines(ctx, inputs.team_context))
         lines.extend(_news_lines(ctx, inputs.news, sched, lookback_days))
         if is_kicker:
             lines.append(_KICKER_LINE)
         if stats.status == "error":
             lines.append(f"recent_stats failed to load: {stats.error}")
+        lines.extend(_season_summary_lines(ctx, stats))
         for week_num in range(1, ctx.week):
             lines.append(
                 _past_week_line(weeks[week_num], stats, games, ctx.scoring_format, is_kicker)
@@ -236,6 +299,7 @@ def _render_player(inputs: PlayerInputs, mention: str, lookback_days: int) -> li
     elif stats.status == "empty":
         lines.append(f"No games played before Week {ctx.week}.")
     else:
+        lines.extend(_season_summary_lines(ctx, stats))
         lines.extend(_game_line(game, ctx.scoring_format, is_kicker) for game in stats.data.games)
     return lines
 

@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from ffassistant.answering.sources.news import NewsData, NewsEntry
     from ffassistant.answering.sources.recent_stats import RecentStatsData
     from ffassistant.answering.sources.schedule import ScheduleData
+    from ffassistant.answering.sources.team_context import TeamContextData
 
 
 @dataclass
@@ -41,6 +42,7 @@ class PlayerInputs:
     defense: SourceResult[DefenseData]
     injuries: SourceResult[InjuryData]
     news: SourceResult[NewsData] | None  # None when not fetched: target-week BYE or no schedule
+    team_context: SourceResult[TeamContextData] | None = None  # None when not fetched, as for news
 
 
 @dataclass

@@ -85,7 +85,8 @@ class ApprovalCheck(Review):
 
     def ask(self, labels: PairLabels, key: tuple[str, ...], pair: Pair, title: str) -> ApprovalJudgment | None:
         first = self.rng.choice(["a", "b"])
-        body = f"{render_pair(pair, first)}\n\n{labels_text(labels, pair, first, self.scoring)}"
+        roster = "\n".join(pair.roster_lines)
+        body = f"{render_pair(pair, first)}\n\n{roster}\n\n{labels_text(labels, pair, first, self.scoring)}"
         answer = ask(title, body, APPROVE, self.read_key)
         if answer == "quit":
             return None

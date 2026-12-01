@@ -86,11 +86,26 @@ def test_one_request_per_pair_with_every_item_once(monkeypatch, tmp_path):
     assert request.user_content.startswith("Joe Burrow (CIN QB), Week 11 vs PIT\n")
 
 
+def test_roster_context_sits_between_header_and_items(monkeypatch, tmp_path):
+    _, client = _run(monkeypatch, tmp_path)
+
+    content = client.requests[0].user_content
+    header, season, items = content.split("\n\n")
+    assert header == "Joe Burrow (CIN QB), Week 11 vs PIT"
+    assert season.splitlines() == [
+        "CIN offense starters, Joe Burrow is QB1 (depth chart 2026-11-19):",
+        "  WR1 Parker Washington: 15.0 PPR pts/g in 10 games",
+        "PIT defense starters (depth chart 2026-11-19):",
+        "  LCB Joey Porter Jr.: 10 games — Out (Knee)",
+    ]
+    assert items.startswith("1. espn: Title ")
+
+
 def test_judge_input_has_no_dates_or_sides(monkeypatch, tmp_path):
     _, client = _run(monkeypatch, tmp_path)
 
     content = client.requests[0].user_content
-    assert "2026" not in content
+    assert "2026-11-18" not in content  # the items' publish date
     assert not {"FIRST", "SECOND", "IN BOTH", "a.yaml", "bm25"} & set(content.split())
 
 

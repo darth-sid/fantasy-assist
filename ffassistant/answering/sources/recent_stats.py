@@ -5,6 +5,7 @@ from dataclasses import dataclass
 import polars as pl
 
 from ffassistant.answering.models import ResolvedContext, SourceResult
+from ffassistant.answering.sources.snaps import snap_pcts
 from ffassistant.clients.nflreadpy_client import load_player_stats
 
 # Stat columns relevant per position group.
@@ -23,6 +24,7 @@ _POSITION_COLS: dict[str, list[str]] = {
 }
 _DEFAULT_COLS = ["receptions", "targets", "receiving_yards", "receiving_tds",
                  "carries", "rushing_yards", "rushing_tds"]
+_TARGET_SHARE_POSITIONS = {"WR", "TE", "RB"}
 
 
 @dataclass
@@ -63,6 +65,10 @@ def recent_stats(ctx: ResolvedContext, last_n: int | None = None) -> SourceResul
 
         position = player_df["position"][0] if "position" in player_df.columns else None
         stat_cols = _POSITION_COLS.get(position or "", _DEFAULT_COLS)
+        if position in _TARGET_SHARE_POSITIONS:
+            stat_cols = [*stat_cols, "target_share"]
+        snaps = snap_pcts(ctx.season).filter(pl.col("gsis_id") == ctx.player_id)
+        snap_by_week = {row["week"]: row["offense_pct"] for row in snaps.to_dicts() if row["offense_pct"]}
 
         games = [
             GameLine(
@@ -70,6 +76,7 @@ def recent_stats(ctx: ResolvedContext, last_n: int | None = None) -> SourceResul
                 opponent=row.get("opponent_team", "?"),
                 stats={
                     **{col: row[col] for col in stat_cols if row.get(col) is not None},
+                    **({"snap_pct": snap_by_week[row["week"]]} if row["week"] in snap_by_week else {}),
                     "fantasy_points": row["fantasy_points"],
                     "fantasy_points_ppr": row["fantasy_points_ppr"],
                 },

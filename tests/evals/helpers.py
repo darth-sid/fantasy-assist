@@ -7,6 +7,7 @@ from evals.models import EvalSample
 from ffassistant.answering.models import ResolvedContext, SourceResult
 from ffassistant.answering.sources.news import NewsData, NewsEntry
 from ffassistant.answering.sources.schedule import ScheduleData, ScheduleWeek
+from ffassistant.answering.sources.team_context import TeamContextData, TeamPlayer, TeamUnit, Usage
 from tests.helpers import CFG, with_news
 
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
@@ -29,6 +30,17 @@ def news_result(team_ids: list[str]) -> SourceResult[NewsData]:
     return SourceResult(source="news", status="ok", as_of=NOW.isoformat(), data=data)
 
 
+def roster_context() -> SourceResult[TeamContextData]:
+    """One offensive and one defensive starter, so the block shows up in what judges see."""
+    wr = TeamPlayer("WR1", "Parker Washington", Usage(games=10, points_pg=(10.0, 15.0)), None)
+    cb = TeamPlayer("LCB", "Joey Porter Jr.", Usage(games=10), "Out (Knee)")
+    data = TeamContextData(
+        week=11, subject_slot="QB1",
+        offense=TeamUnit("CIN", "2026-11-19", [wr]), defense=TeamUnit("PIT", "2026-11-19", [cb]),
+    )
+    return SourceResult(source="team_context", status="ok", as_of="Week 11", data=data)
+
+
 def stub_retrieval(monkeypatch, team_ids_by_ranker: dict[str, list[str]]) -> None:
     def fake_context(player, season, week, fmt):
         return ResolvedContext(
@@ -41,6 +53,7 @@ def stub_retrieval(monkeypatch, team_ids_by_ranker: dict[str, list[str]]) -> Non
     sched = SourceResult(source="schedule", status="ok", as_of="Week 11", data=ScheduleData(team="CIN", weeks=[target]))
     monkeypatch.setattr(pairs_module, "player_context", fake_context)
     monkeypatch.setattr(pairs_module, "schedule", lambda ctx: sched)
+    monkeypatch.setattr(pairs_module, "team_context", lambda ctx, opponent, cutoff: roster_context())
     def fake_news(ctx, opp, cutoff, cfg, fetched_before):
         assert fetched_before == NOW
         return news_result(team_ids_by_ranker[cfg.news.ranker])

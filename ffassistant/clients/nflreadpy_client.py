@@ -30,6 +30,19 @@ def load_injuries(season: int) -> pl.DataFrame:
     return nflreadpy.load_injuries(seasons=season)
 
 
+def load_depth_charts(season: int) -> pl.DataFrame:
+    return nflreadpy.load_depth_charts(seasons=season)
+
+
+def load_snap_counts(season: int) -> pl.DataFrame:
+    return nflreadpy.load_snap_counts(seasons=season)
+
+
+def load_players() -> pl.DataFrame:
+    """Every player across seasons, with their ids in each source (gsis_id, pfr_id, ...)."""
+    return nflreadpy.load_players()
+
+
 def get_current_week() -> int:
     """The earliest week of the season with an unplayed game."""
     # Schedule-based; use_date=True assumes a first-Thursday-of-September kickoff and is wrong for 2026.

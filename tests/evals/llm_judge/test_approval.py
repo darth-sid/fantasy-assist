@@ -26,6 +26,7 @@ def test_shows_each_items_label_group_reason_and_the_scores(monkeypatch, tmp_pat
     [record] = _check(tmp_path, ["y"], seed=_seed_showing_first("a")).run(run, n=1)
 
     out = capsys.readouterr().out
+    assert "CIN offense starters, Joe Burrow is QB1" in out  # the roster context the judge saw
     assert "[FIRST] player_role, group 1, 0.0 days old, 4 -> 4.00: Title a-item\n      why a-item" in out
     assert "[SECOND] unrelated, group 2, 0.0 days old, -0.5 -> -0.50: Title b-item\n      why b-item" in out
     assert (

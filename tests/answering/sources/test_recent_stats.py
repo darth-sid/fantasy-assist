@@ -124,3 +124,20 @@ def test_error_status_when_fetch_raises(monkeypatch):
     assert result.data is None
     assert result.error is not None
     assert "network down" in result.error
+
+
+def test_target_share_and_snap_share_join_each_week(monkeypatch):
+    df = _stats_df([{"week": 1, "target_share": 0.25}, {"week": 2, "target_share": 0.30}])
+    snaps = pl.DataFrame(
+        [
+            {"gsis_id": "00-0036322", "week": 1, "offense_pct": 0.91, "defense_pct": 0.0},
+            {"gsis_id": "someone-else", "week": 2, "offense_pct": 0.5, "defense_pct": 0.0},
+        ]
+    )
+    monkeypatch.setattr(recent_stats_module, "load_player_stats", lambda season, summary_level: df)
+    monkeypatch.setattr(recent_stats_module, "snap_pcts", lambda season: snaps)
+
+    games = recent_stats(CTX).data.games
+
+    assert (games[0].stats["target_share"], games[0].stats["snap_pct"]) == (0.25, 0.91)
+    assert games[1].stats["target_share"] == 0.30 and "snap_pct" not in games[1].stats

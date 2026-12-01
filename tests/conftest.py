@@ -1,8 +1,15 @@
+import polars as pl
 import pytest
 
+import ffassistant.answering.generate as generate_module
 import ffassistant.answering.sources.news as news_module
+import ffassistant.answering.sources.recent_stats as recent_stats_module
 import ffassistant.ingest.index as index_module
 from tests.fake_embedder import FakeEmbedder
+
+NO_SNAPS = pl.DataFrame(
+    schema={"gsis_id": pl.String, "week": pl.Int64, "offense_pct": pl.Float64, "defense_pct": pl.Float64}
+)
 
 
 @pytest.fixture(autouse=True)
@@ -11,3 +18,10 @@ def _no_real_embedding_model(monkeypatch):
     fake = FakeEmbedder()
     monkeypatch.setattr(index_module, "get_embedder", lambda model, cache_dir: fake)
     monkeypatch.setattr(news_module, "get_embedder", lambda model, cache_dir: fake)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_season_data(monkeypatch):
+    """Snap counts and team context come from nflreadpy; tests that need them patch them explicitly."""
+    monkeypatch.setattr(recent_stats_module, "snap_pcts", lambda season: NO_SNAPS)
+    monkeypatch.setattr(generate_module, "team_context", lambda ctx, opponent, cutoff: None)
