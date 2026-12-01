@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, get_args
 
 from pydantic import BaseModel
 
 Side = Literal["a", "b"]
 Outcome = Literal["a", "b", "tie"]
+# What a news item is about, for the player and week; listed in priority order.
+Category = Literal["player_role", "own_offense", "opponent_defense", "game_context", "unrelated"]
+CATEGORIES: tuple[str, ...] = get_args(Category)
 
 
 class EvalSample(BaseModel):
@@ -28,6 +31,7 @@ class RunMeta(BaseModel):
     a_config: str
     b_config: str
     judge_model: str | None = None  # set for LLM-judged runs
+    rubric_version: str | None = None  # hash of the judge's rubric and categories, LLM runs only
 
 
 class Judgment(BaseModel):
@@ -45,32 +49,42 @@ class Judgment(BaseModel):
         return self.a == self.b
 
 
-class OrderVerdict(BaseModel):
-    """What the judge said for one ordering of a pair."""
+class ItemLabel(BaseModel):
+    """The judge's label for one news item."""
 
-    winner: Outcome
+    doc_id: str
+    published_at: str  # copied from the item, not shown to the judge; scoring decays by it
+    category: Category
+    same_as_doc_id: str | None  # another item reporting the same news
     reason: str
 
 
-class LLMJudgment(Judgment):
-    """A pair judged in both orders: the agreed winner, or a tie with reason "inconsistent"."""
+class PairLabels(BaseModel):
+    """One sample's labeled items; winners are computed from these plus a scoring file.
+    Identical sides (a == b) aren't sent to the judge and have no items."""
 
-    reason: str | None = None  # None for identical pairs, which aren't sent
-    # Inconsistent pairs only: each order's verdict, to audit how the judge disagreed with itself.
-    a_first: OrderVerdict | None = None
-    b_first: OrderVerdict | None = None
+    gsis_id: str
+    cutoff: str
+    a: list[str]  # doc_ids in retrieved order
+    b: list[str]
+    shown_order: list[str]  # doc_ids in the order the judge saw them
+    items: list[ItemLabel]
+
+    @property
+    def identical(self) -> bool:
+        return self.a == self.b
 
 
 class ApprovalJudgment(BaseModel):
-    """Whether a human found the LLM judge's verdict and reasoning on a pair acceptable."""
+    """Whether a human found the LLM judge's labels and the scores they give for a pair acceptable."""
 
     gsis_id: str
     approved: bool
 
 
-class AgreementJudgment(BaseModel):
-    """A human judgment of an LLM-judged pair, beside the LLM's verdict (inconsistent as tie)."""
+class ItemAgreement(BaseModel):
+    """A human's blind category for one labeled item, compared with the judge's label for it."""
 
     gsis_id: str
-    human: Outcome
-    llm: Outcome
+    doc_id: str
+    human: Category

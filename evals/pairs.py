@@ -133,6 +133,19 @@ def render_pair(pair: Pair, first: Side) -> str:
     )
 
 
+def render_items(pair: Pair, shown: list[NewsEntry]) -> str:
+    """Items as the LLM judge sees them: the player header, then the items numbered, without dates or sides."""
+    sample = pair.sample
+    lines = [
+        f"{sample.full_name} ({pair.team} {sample.position}), Week {sample.week} vs {pair.opponent}",
+        "",
+    ]
+    for i, entry in enumerate(shown, 1):
+        text = f"{entry.title}. {entry.summary}" if entry.summary else entry.title
+        lines.append(f"{i}. {entry.source}: {text}")
+    return "\n".join(lines)
+
+
 def other(side: Side) -> Side:
     return "b" if side == "a" else "a"
 

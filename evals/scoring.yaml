@@ -1,0 +1,10 @@
+# How labeled items turn into a winner (evals/llm_judge/scoring.py). Changing this
+# rescores a run without new LLM calls: python -m evals.llm_judge.report RUN --scoring PATH
+weights:
+  player_role: 4
+  own_offense: 3
+  opponent_defense: 2
+  game_context: 1
+  unrelated: -0.5
+half_life_days: 5  # positive weights halve every this many days before the cutoff
+tie_margin: 0.25  # score differences up to this are a tie

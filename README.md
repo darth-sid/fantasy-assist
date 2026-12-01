@@ -155,22 +155,54 @@ change. Each `-o` is a run directory: `meta.json` records what it compares
 
 ### Letting an LLM judge
 
+The `Makefile` runs the whole thing end to end (samples, labels, report,
+recheck) for two configs in `evals/configs/`:
+
 ```bash
-python -m evals.llm_judge evals/runs/w11.jsonl -a evals/configs/bm25.yaml -b evals/configs/recency.yaml -o evals/runs/w11-llm
-python -m evals.llm_judge.agreement evals/runs/w11-llm -n 20  # optional: blind, do you agree?
-python -m evals.llm_judge.approval evals/runs/w11-llm -n 20   # optional: is its reasoning acceptable?
+make eval WEEK=12 A=bm25 B=recency   # N=30 SEED=0 RECHECK=5 SYNC=1 optional
+make report WEEK=12 SCORING=my.yaml  # rescore the same run, no LLM calls
+make agreement WEEK=12               # hand checks; CHECK_N=20
+make approval WEEK=12
 ```
 
-`llm_judge` sends every pair to `llm.judge_model` twice, once with each config
-shown first, as a Message Batch (50% cheaper, can take minutes; `--sync` makes
-concurrent calls instead). If the two orders disagree, the pair is
-inconsistent and counts as a tie; the summary reports the inconsistency rate
-alongside the win rate. If a batch run is interrupted, rerun the same command
-to resume it; errored pairs are retried. `agreement` then shows you a random
-`n` of those pairs blind, exactly as the judge saw them, and reports how often
-you agree with it. `approval` shows you a pair with the judge's pick and
-reason (both orders' reasons when it was inconsistent) and you answer `y` or
-`n` for whether that's acceptable; it reports the approval rate.
+Samples go to `evals/runs/w<week>-n<n>-seed<seed>.jsonl` (made once and
+reused) and the run to `evals/runs/w<week>-n<n>-seed<seed>-<A>-vs-<B>`. Or
+run the steps yourself:
+
+```bash
+python -m evals.llm_judge evals/runs/w11.jsonl -a evals/configs/bm25.yaml -b evals/configs/recency.yaml -o evals/runs/w11-llm
+python -m evals.llm_judge.report evals/runs/w11-llm --scoring my-weights.yaml  # rescore, no LLM calls
+python -m evals.llm_judge evals/runs/w11.jsonl -a ... -b ... -o evals/runs/w11-llm --recheck 10  # judge reliability
+python -m evals.llm_judge.agreement evals/runs/w11-llm -n 20  # optional: blind, label items yourself
+python -m evals.llm_judge.approval evals/runs/w11-llm -n 20   # optional: is the whole decision right?
+```
+
+The LLM doesn't pick a side. For each pair, `llm.judge_model` gets every item
+from both lists once, shuffled, with no dates and no hint of which list it
+came from, and labels each one: `player_role`, `own_offense`,
+`opponent_defense`, `game_context`, or `unrelated`, plus which earlier item
+it repeats, if any. Code then scores each list from those labels with the
+weights, recency half-life, and tie margin in `evals/scoring.yaml` (a repeated
+story counts once per list) and picks the winner. Calls go out as a Message
+Batch (50% cheaper, can take minutes; `--sync` makes concurrent calls
+instead); rerun the same command to resume an interrupted batch, and pairs
+that failed or came back malformed are retried. The report gives the win
+counts and rate, the mean score per config, and how many items of each
+category each config retrieved.
+
+Only labels are stored (`labels.jsonl`), so `evals.llm_judge.report` can
+rescore a run with a different scoring file for free. `--recheck N` re-labels
+N random pairs in a fresh order and reports how often the categories and
+groupings match the stored labels. The two hand checks separate the causes
+of a wrong outcome. `agreement` is blind and item by item: you see one item
+the way the judge did (no date, no side, no label) and press `1`-`5` for its
+category; it reports how often you match the judge and a table of which
+categories you disagree on. Only items in just one list are drawn, since
+shared items can't change a winner. `approval` is per player: you see the
+pair, each item's label, group, age, and value before and after decay, and
+each list's `raw_score` and `recency_adjusted` total and the decision, then answer
+`y` or `n` for whether the decision is right. If agreement is high but
+approval is low, tune `scoring.yaml`; if agreement is low, fix the rubric.
 
 ## Running the news collector
 

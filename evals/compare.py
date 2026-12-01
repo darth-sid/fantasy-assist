@@ -45,7 +45,7 @@ class Comparison:
         """Judges every sample not already in the run, appending as it goes; q stops early."""
         check_seasons(samples, self.cfg_a, self.cfg_b)
         store = RunStore.create(run_dir, self.meta)
-        done = {j.gsis_id for j in store.judgments(Judgment)}
+        done = {j.gsis_id for j in store.judgments()}
 
         for n, sample in enumerate(samples, 1):
             if sample.gsis_id in done:
@@ -55,7 +55,7 @@ class Comparison:
                 break
             if judgment is not None:
                 store.append_judgments([judgment])
-        return store.judgments(Judgment)
+        return store.judgments()
 
     def _judge(self, sample: EvalSample, progress: str) -> Judgment | str | None:
         pair = retrieve_pair(sample, self.cfg_a, self.cfg_b)

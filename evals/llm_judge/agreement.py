@@ -1,4 +1,4 @@
-"""Blind human check of a random subset of an LLM-judged run, to measure agreement with the judge."""
+"""Blind human labeling of random items from an LLM-labeled run, to measure agreement with the judge's categories."""
 
 from __future__ import annotations
 
@@ -8,64 +8,79 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from evals.llm_judge.review import Review
-from evals.models import AgreementJudgment, LLMJudgment
-from evals.pairs import PICK, Pair, render_pair, winner
+from evals.models import CATEGORIES, ItemAgreement, PairLabels
+from evals.pairs import Pair, render_items
 from evals.run_store import RunStore
 from evals.stats import wilson_interval
-from evals.tui import ask
+from evals.tui import Prompt, ask
 from ffassistant.config import CONFIG_PATH, load_config
 
-_OUTCOMES = ("a", "b", "tie")
+CATEGORY_PICK = Prompt(
+    keys={**{str(i): name for i, name in enumerate(CATEGORIES, 1)}, "q": "quit"},
+    help="   ".join(f"{i} {name}" for i, name in enumerate(CATEGORIES, 1)) + "   q quit",
+)
+_SHORT = {"player_role": "role", "own_offense": "offense", "opponent_defense": "defense",
+          "game_context": "context", "unrelated": "unrelated"}
 
 
 @dataclass
 class AgreementCheck(Review):
-    """You pick blind, with a random config first; the record sets your pick beside the LLM's."""
+    """You pick each item's category blind, seeing it as the judge did. Only items in just one
+    list are drawn, since shared items cancel in scoring and can't change a winner."""
 
     name = "agreement check"
 
-    def ask(self, judgment: LLMJudgment, pair: Pair, title: str) -> AgreementJudgment | None:
-        first = self.rng.choice(["a", "b"])
-        choice = ask(title, render_pair(pair, first), PICK, self.read_key)
+    def keys(self, labels: PairLabels) -> list[tuple[str, ...]]:
+        unique = set(labels.a) ^ set(labels.b)
+        return [(labels.gsis_id, item.doc_id) for item in labels.items if item.doc_id in unique]
+
+    def key(self, record: ItemAgreement) -> tuple[str, ...]:
+        return (record.gsis_id, record.doc_id)
+
+    def ask(self, labels: PairLabels, key: tuple[str, ...], pair: Pair, title: str) -> ItemAgreement | None:
+        doc_id = key[1]
+        entry = next(e for e in [*pair.a, *pair.b] if e.doc_id == doc_id)
+        choice = ask(title, render_items(pair, [entry]), CATEGORY_PICK, self.read_key)
         if choice == "quit":
             return None
-        return AgreementJudgment(gsis_id=judgment.gsis_id, human=winner(choice, first), llm=judgment.winner)
+        return ItemAgreement(gsis_id=labels.gsis_id, doc_id=doc_id, human=choice)
 
-    def load(self, store: RunStore) -> list[AgreementJudgment]:
+    def load(self, store: RunStore) -> list[ItemAgreement]:
         return store.agreements()
 
-    def append(self, store: RunStore, record: AgreementJudgment) -> None:
+    def append(self, store: RunStore, record: ItemAgreement) -> None:
         store.append_agreements([record])
 
 
-def summary_lines(records: list[AgreementJudgment]) -> list[str]:
-    """Agreement rate with a Wilson 95% CI, then counts of human vs LLM outcomes."""
+def summary_lines(records: list[ItemAgreement], labels: list[PairLabels]) -> list[str]:
+    """Category agreement with a Wilson 95% CI, then counts of your category vs the judge's."""
     if not records:
         return ["No agreement judgments yet."]
-    agreed = sum(r.human == r.llm for r in records)
+    judge = {(l.gsis_id, item.doc_id): item.category for l in labels for item in l.items}
+    pairs = Counter((r.human, judge[(r.gsis_id, r.doc_id)]) for r in records)
+    agreed = sum(count for (human, llm), count in pairs.items() if human == llm)
     low, high = wilson_interval(agreed, len(records))
-    pairs = Counter((r.human, r.llm) for r in records)
     lines = [
-        f"Agreement: {agreed / len(records):.0%} of {len(records)} pairs "
-        f"(95% CI {low:.0%} to {high:.0%}); LLM inconsistent verdicts count as tie",
-        "  human \\ LLM    a    b  tie",
+        f"Category agreement: {agreed / len(records):.0%} of {len(records)} items "
+        f"(95% CI {low:.0%} to {high:.0%})",
+        "  you \\ judge " + "".join(f"{_SHORT[c]:>10}" for c in CATEGORIES),
     ]
-    for outcome in _OUTCOMES:
-        cells = "".join(f"{pairs[(outcome, llm)]:>5}" for llm in _OUTCOMES)
-        lines.append(f"  {outcome:<11}{cells}")
+    for human in CATEGORIES:
+        cells = "".join(f"{pairs[(human, llm)]:>10}" for llm in CATEGORIES)
+        lines.append(f"  {_SHORT[human]:<12}{cells}")
     return lines
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m evals.llm_judge.agreement")
     parser.add_argument("run", type=Path, help="run directory from evals.llm_judge")
-    parser.add_argument("-n", type=int, default=20, help="how many pairs to judge in total")
+    parser.add_argument("-n", type=int, default=20, help="how many items to label in total")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="config for the news store")
     args = parser.parse_args()
 
     records = AgreementCheck(load_config(args.config)).run(args.run, args.n)
     print()
-    print("\n".join(summary_lines(records)))
+    print("\n".join(summary_lines(records, RunStore.open(args.run).labels())))
 
 
 if __name__ == "__main__":

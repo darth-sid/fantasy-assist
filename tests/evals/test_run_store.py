@@ -20,7 +20,7 @@ def test_create_then_open_round_trips_meta_and_judgments(tmp_path):
     store = RunStore.open(tmp_path / "run")
 
     assert store.meta == META
-    assert store.judgments(Judgment) == [judgment]
+    assert store.judgments() == [judgment]
     assert store.agreements() == []
 
 

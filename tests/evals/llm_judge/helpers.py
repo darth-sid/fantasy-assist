@@ -1,10 +1,17 @@
-"""Fixtures for checking an LLM-judged run: a run directory with judgments, samples, and stored news."""
+"""Fixtures for checking an LLM-labeled run: a run directory with labels, samples, and stored news."""
 
-from evals.models import LLMJudgment, RunMeta
+from evals.llm_judge.scoring import Scoring, Weights
+from evals.models import ItemLabel, PairLabels, RunMeta
 from evals.run_store import RunStore, write_samples
-from ffassistant.ingest.store import NewsStore
 from ffassistant.ingest.models import NewsItem
+from ffassistant.ingest.store import NewsStore
 from tests.evals.helpers import NOW, SAMPLES, stub_retrieval
+
+SCORING = Scoring(
+    weights=Weights(player_role=4, own_offense=3, opponent_defense=2, game_context=1, unrelated=-0.5),
+    half_life_days=5,
+    tie_margin=0.25,
+)
 
 
 def news_item(doc_id: str) -> NewsItem:
@@ -15,19 +22,29 @@ def news_item(doc_id: str) -> NewsItem:
     )
 
 
-def judgment(sample, winner: str, a=("a-item",), b=("b-item",), reason="r") -> LLMJudgment:
-    return LLMJudgment(
-        gsis_id=sample.gsis_id, cutoff=NOW.isoformat(), a=list(a), b=list(b), winner=winner, reason=reason
+def labeled(sample, categories: dict[str, str], a=("a-item",), b=("b-item",)) -> PairLabels:
+    """A labeled pair whose items get the given categories (doc_id -> category)."""
+    items = [
+        ItemLabel(doc_id=d, published_at=NOW.isoformat(), category=c, same_as_doc_id=None, reason=f"why {d}")
+        for d, c in categories.items()
+    ]
+    return PairLabels(
+        gsis_id=sample.gsis_id, cutoff=NOW.isoformat(), a=list(a), b=list(b),
+        shown_order=list(categories), items=items,
     )
 
 
-def llm_run(monkeypatch, tmp_path, judgments, judge_model="m"):
+A_WINS = {"a-item": "player_role", "b-item": "unrelated"}
+B_WINS = {"a-item": "unrelated", "b-item": "player_role"}
+
+
+def llm_run(monkeypatch, tmp_path, labels, judge_model="m"):
     stub_retrieval(monkeypatch, {})
     samples = tmp_path / "samples.jsonl"
     write_samples(samples, SAMPLES)
     run = tmp_path / "run"
     meta = RunMeta(samples=str(samples), a_config="a.yaml", b_config="b.yaml", judge_model=judge_model)
-    RunStore.create(run, meta).append_judgments(judgments)
+    RunStore.create(run, meta).append_labels(labels)
     with NewsStore(tmp_path / "news") as news_store:
         news_store.add_items([news_item("a-item"), news_item("b-item")])
     return run

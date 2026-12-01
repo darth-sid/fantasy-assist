@@ -1,4 +1,4 @@
-"""Eval files on disk: samples files, and run directories (meta.json once, judgments as JSONL)."""
+"""Eval files on disk: samples files, and run directories (meta.json once, records as JSONL)."""
 
 from __future__ import annotations
 
@@ -6,10 +6,11 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from evals.models import AgreementJudgment, ApprovalJudgment, EvalSample, RunMeta
+from evals.models import ApprovalJudgment, EvalSample, ItemAgreement, Judgment, PairLabels, RunMeta
 
 _META = "meta.json"
 _JUDGMENTS = "judgments.jsonl"
+_LABELS = "labels.jsonl"
 _AGREEMENTS = "agreement.jsonl"
 _APPROVALS = "approval.jsonl"
 _BATCH = "batch_id"
@@ -42,7 +43,7 @@ def write_samples(path: Path, samples: list[EvalSample]) -> None:
 
 
 class RunStore:
-    """One run directory: its meta, judgments, agreement checks, and in-flight batch."""
+    """One run directory: its meta, human judgments or LLM labels, hand checks, and in-flight batch."""
 
     def __init__(self, run_dir: Path, meta: RunMeta):
         self.dir = run_dir
@@ -70,16 +71,22 @@ class RunStore:
         """The samples file this run was made from."""
         return load_samples(Path(self.meta.samples))
 
-    def judgments[T: BaseModel](self, model: type[T]) -> list[T]:
-        return _read_jsonl(self.dir / _JUDGMENTS, model)
+    def judgments(self) -> list[Judgment]:
+        return _read_jsonl(self.dir / _JUDGMENTS, Judgment)
 
-    def append_judgments(self, records: list[BaseModel]) -> None:
+    def append_judgments(self, records: list[Judgment]) -> None:
         _append_jsonl(self.dir / _JUDGMENTS, records)
 
-    def agreements(self) -> list[AgreementJudgment]:
-        return _read_jsonl(self.dir / _AGREEMENTS, AgreementJudgment)
+    def labels(self) -> list[PairLabels]:
+        return _read_jsonl(self.dir / _LABELS, PairLabels)
 
-    def append_agreements(self, records: list[AgreementJudgment]) -> None:
+    def append_labels(self, records: list[PairLabels]) -> None:
+        _append_jsonl(self.dir / _LABELS, records)
+
+    def agreements(self) -> list[ItemAgreement]:
+        return _read_jsonl(self.dir / _AGREEMENTS, ItemAgreement)
+
+    def append_agreements(self, records: list[ItemAgreement]) -> None:
         _append_jsonl(self.dir / _AGREEMENTS, records)
 
     def approvals(self) -> list[ApprovalJudgment]:

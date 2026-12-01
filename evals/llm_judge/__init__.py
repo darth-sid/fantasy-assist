@@ -1,1 +1,1 @@
-"""LLM-as-judge: judge pairs (python -m evals.llm_judge), then check the judge by agreement or approval."""
+"""LLM labeling: label pairs' items (python -m evals.llm_judge), score them in code, then check the labels by hand."""

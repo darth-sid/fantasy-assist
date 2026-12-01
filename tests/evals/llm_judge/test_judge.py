@@ -1,17 +1,48 @@
 import json
+import random
+import re
 
 import pytest
 
-from evals.llm_judge.judge import MAX_TOKENS, RUBRIC, JudgeVerdict, LLMJudge, summary_lines
-from evals.models import LLMJudgment, RunMeta
+from evals.llm_judge.judge import (
+    MAX_TOKENS,
+    RUBRIC,
+    RUBRIC_VERSION,
+    ItemVerdict,
+    JudgeLabels,
+    LLMJudge,
+    Recheck,
+    check_labels,
+    label_agreement,
+    recheck_lines,
+)
+from evals.models import ItemLabel, PairLabels, RunMeta
 from ffassistant.clients.llm_client import LLMClient, StructuredResponse
+from ffassistant.ingest.store import NewsStore
 from tests.evals.helpers import CFG, CFG_B, SAMPLES, stub_retrieval
+from tests.evals.llm_judge.helpers import news_item
+from tests.helpers import with_news_dir
 
-META = RunMeta(samples="s.jsonl", a_config="a.yaml", b_config="b.yaml", judge_model="judge-model")
+META = RunMeta(
+    samples="s.jsonl", a_config="a.yaml", b_config="b.yaml", judge_model="judge-model", rubric_version=RUBRIC_VERSION
+)
+IDS = {"bm25": ["a-item", "shared"], "recency": ["shared", "b-item"]}
 
 
-class FakeJudge(LLMClient):
-    """Answers with policy(first_text, second_text); records how it was called."""
+def _items(content: str) -> list[tuple[int, str]]:
+    return [(int(n), text) for n, text in re.findall(r"^(\d+)\. (.*)$", content, re.MULTILINE)]
+
+
+def by_title(items):
+    """player_role for a-items, unrelated otherwise; no same_as."""
+    return [
+        ItemVerdict(id=i, category="player_role" if "a-item" in text else "unrelated", same_as=None, reason="r")
+        for i, text in items
+    ]
+
+
+class FakeLabeler(LLMClient):
+    """Labels with policy(numbered items) -> list[ItemVerdict]; records how it was called."""
 
     def __init__(self, policy):
         self.policy = policy
@@ -19,11 +50,10 @@ class FakeJudge(LLMClient):
         self.mode = None
 
     def query(self, request):
-        first, second = request.user_content.split("--- SECOND ---")
-        choice = self.policy(first, second)
-        if choice == "error":
+        verdicts = self.policy(_items(request.user_content))
+        if verdicts == "error":
             raise RuntimeError("judge down")
-        return StructuredResponse(parsed=JudgeVerdict(reason="because", choice=choice), usage=None)
+        return StructuredResponse(parsed=JudgeLabels(items=verdicts), usage=None)
 
     def query_many(self, requests, workers=8, progress=False):
         self.mode = self.mode or "sync"
@@ -37,121 +67,183 @@ class FakeJudge(LLMClient):
         return self.query_many(requests)
 
 
-def prefers_a_item(first, second):
-    return "first" if "a-item" in first else "second"
-
-
-def _run(monkeypatch, tmp_path, policy, ids=None, sync=False, run="run", meta=META):
-    stub_retrieval(monkeypatch, ids or {"bm25": ["a-item"], "recency": ["b-item"]})
-    client = FakeJudge(policy)
+def _run(monkeypatch, tmp_path, policy=by_title, ids=IDS, sync=False, run="run", meta=META):
+    stub_retrieval(monkeypatch, ids)
+    client = FakeLabeler(policy)
     results = LLMJudge(CFG, CFG_B, meta, client).run(SAMPLES, tmp_path / run, sync=sync)
     return results, client
 
 
-def test_each_pair_is_judged_in_both_orders(monkeypatch, tmp_path):
-    results, client = _run(monkeypatch, tmp_path, prefers_a_item)
+def test_one_request_per_pair_with_every_item_once(monkeypatch, tmp_path):
+    _, client = _run(monkeypatch, tmp_path)
 
-    assert len(client.requests) == 4
-    first, second = client.requests[:2]
-    assert first.user_content.index("a-item") < first.user_content.index("--- SECOND ---")
-    assert second.user_content.index("b-item") < second.user_content.index("--- SECOND ---")
-    assert (first.model, first.max_tokens, first.system[0].text) == ("judge-model", MAX_TOKENS, RUBRIC)
-
-
-def test_one_record_per_pair_extending_judgment_with_reason(monkeypatch, tmp_path):
-    _run(monkeypatch, tmp_path, prefers_a_item)
-
-    lines = (tmp_path / "run" / "judgments.jsonl").read_text().splitlines()
-    assert len(lines) == 2
-    assert set(json.loads(lines[0])) == {
-        "gsis_id", "cutoff", "a", "b", "winner", "reason", "a_first", "b_first",
-    }
+    assert len(client.requests) == 2
+    request = client.requests[0]
+    assert (request.model, request.max_tokens, request.system[0].text) == ("judge-model", MAX_TOKENS, RUBRIC)
+    assert sorted(text for _, text in _items(request.user_content)) == [
+        "espn: Title a-item", "espn: Title b-item", "espn: Title shared",
+    ]
+    assert request.user_content.startswith("Joe Burrow (CIN QB), Week 11 vs PIT\n")
 
 
-def test_meta_holds_the_judge_model_once(monkeypatch, tmp_path):
-    _run(monkeypatch, tmp_path, prefers_a_item)
+def test_judge_input_has_no_dates_or_sides(monkeypatch, tmp_path):
+    _, client = _run(monkeypatch, tmp_path)
 
-    assert json.loads((tmp_path / "run" / "meta.json").read_text())["judge_model"] == "judge-model"
-    line = json.loads((tmp_path / "run" / "judgments.jsonl").read_text().splitlines()[0])
-    assert not {"a_config", "b_config", "judge_model"} & set(line)
-
-
-def test_consistent_preference_wins(monkeypatch, tmp_path):
-    results, _ = _run(monkeypatch, tmp_path, prefers_a_item)
-
-    assert [(r.winner, r.reason) for r in results] == [("a", "because")] * 2
-    assert (results[0].a_first, results[0].b_first) == (None, None)
+    content = client.requests[0].user_content
+    assert "2026" not in content
+    assert not {"FIRST", "SECOND", "IN BOTH", "a.yaml", "bm25"} & set(content.split())
 
 
-def test_position_bias_is_flagged_inconsistent(monkeypatch, tmp_path):
-    results, _ = _run(monkeypatch, tmp_path, lambda first, second: "first")
+def test_shuffle_is_seeded_per_sample(monkeypatch, tmp_path):
+    first, _ = _run(monkeypatch, tmp_path)
+    again, _ = _run(monkeypatch, tmp_path, run="again")
 
-    assert {(r.winner, r.reason) for r in results} == {("tie", "inconsistent")}
-    # Always picking FIRST: A wins when A is first, B wins when B is first.
-    assert (results[0].a_first.winner, results[0].b_first.winner) == ("a", "b")
-    assert results[0].a_first.reason == results[0].b_first.reason == "because"
+    assert [r.shown_order for r in first] == [r.shown_order for r in again]
+    union = ["a-item", "shared", "b-item"]
+    expected = union.copy()
+    random.Random(SAMPLES[0].gsis_id).shuffle(expected)
+    assert first[0].shown_order == expected
+
+
+def test_labels_are_stored_by_doc_id_with_same_as_converted(monkeypatch, tmp_path):
+    def second_repeats_first(items):
+        return [ItemVerdict(id=i, category="own_offense", same_as=1 if i == 2 else None, reason="r") for i, _ in items]
+
+    [record, _] = _run(monkeypatch, tmp_path, second_repeats_first)[0]
+
+    assert [item.doc_id for item in record.items] == record.shown_order
+    assert record.items[1].same_as_doc_id == record.shown_order[0]
+    assert (record.a, record.b) == (IDS["bm25"], IDS["recency"])
+    line = json.loads((tmp_path / "run" / "labels.jsonl").read_text().splitlines()[0])
+    assert set(line) == {"gsis_id", "cutoff", "a", "b", "shown_order", "items"}
+    assert set(line["items"][0]) == {"doc_id", "published_at", "category", "same_as_doc_id", "reason"}
+    assert line["items"][0]["published_at"] == "2026-11-18T15:00:00+00:00"  # from the item, never shown
 
 
 def test_identical_pairs_are_not_sent(monkeypatch, tmp_path):
-    results, client = _run(monkeypatch, tmp_path, prefers_a_item, ids={"bm25": ["x"], "recency": ["x"]})
+    results, client = _run(monkeypatch, tmp_path, ids={"bm25": ["x"], "recency": ["x"]})
 
     assert client.requests == []
-    assert {(r.winner, r.reason, r.a == r.b) for r in results} == {("tie", None, True)}
+    assert [(r.identical, r.items, r.shown_order) for r in results] == [(True, [], [])] * 2
 
 
-def test_failed_pairs_are_not_recorded(monkeypatch, tmp_path, capsys):
-    results, _ = _run(monkeypatch, tmp_path, lambda first, second: "error")
-
+def test_failed_calls_are_not_recorded_and_retried(monkeypatch, tmp_path, capsys):
+    results, _ = _run(monkeypatch, tmp_path, lambda items: "error")
     assert results == []
     assert "judge down" in capsys.readouterr().out
 
+    results, client = _run(monkeypatch, tmp_path)
+    assert len(client.requests) == 2 and len(results) == 2
+
+
+def test_invalid_labels_are_not_recorded_and_retried(monkeypatch, tmp_path, capsys):
+    results, _ = _run(monkeypatch, tmp_path, lambda items: by_title(items)[:-1])
+    assert results == []
+    assert "ids missing" in capsys.readouterr().out
+
+    results, _ = _run(monkeypatch, tmp_path)
+    assert len(results) == 2
+
 
 def test_batch_by_default_sync_on_request(monkeypatch, tmp_path):
-    _, batch_client = _run(monkeypatch, tmp_path, prefers_a_item)
-    _, sync_client = _run(monkeypatch, tmp_path, prefers_a_item, sync=True, run="sync-run")
+    _, batch_client = _run(monkeypatch, tmp_path)
+    _, sync_client = _run(monkeypatch, tmp_path, sync=True, run="sync-run")
 
     assert batch_client.mode == "batch" and batch_client.job_file == tmp_path / "run" / "batch_id"
     assert sync_client.mode == "sync" and sync_client.progress
 
 
-def test_rerun_skips_judged_samples(monkeypatch, tmp_path):
-    _run(monkeypatch, tmp_path, prefers_a_item)
-    results, client = _run(monkeypatch, tmp_path, prefers_a_item)
+def test_rerun_skips_labeled_samples(monkeypatch, tmp_path):
+    _run(monkeypatch, tmp_path)
+    results, client = _run(monkeypatch, tmp_path)
 
     assert client.requests == []
     assert len(results) == 2
 
 
-def test_errored_samples_are_retried_and_replace_the_failure(monkeypatch, tmp_path):
-    _run(monkeypatch, tmp_path, lambda first, second: "error")
-    results, client = _run(monkeypatch, tmp_path, prefers_a_item)
-
-    assert len(client.requests) == 4
-    assert [r.winner for r in results] == ["a", "a"]
-
-
-def test_rerun_with_another_judge_model_is_refused(monkeypatch, tmp_path):
-    _run(monkeypatch, tmp_path, prefers_a_item)
+def test_rerun_with_another_rubric_is_refused(monkeypatch, tmp_path):
+    _run(monkeypatch, tmp_path)
 
     with pytest.raises(ValueError, match="new run directory"):
-        _run(monkeypatch, tmp_path, prefers_a_item, meta=META.model_copy(update={"judge_model": "other"}))
+        _run(monkeypatch, tmp_path, meta=META.model_copy(update={"rubric_version": "other"}))
 
 
-def _judgment(winner: str, reason: str | None = "r", identical: bool = False) -> LLMJudgment:
-    return LLMJudgment(
-        gsis_id="x", cutoff="c", a=["1"], b=["1"] if identical else ["2"], winner=winner, reason=reason
-    )
+def _verdict(*pairs):
+    return JudgeLabels(items=[ItemVerdict(id=i, category="unrelated", same_as=s, reason="r") for i, s in pairs])
 
 
-def test_summary_counts_inconsistent_as_tie_and_reports_its_rate():
-    judgments = (
-        [_judgment("a")] * 6 + [_judgment("b")] * 2 + [_judgment("tie")]
-        + [_judgment("tie", "inconsistent")] * 3 + [_judgment("tie", None, identical=True)]
-    )
+@pytest.mark.parametrize(
+    "verdict, problem",
+    [
+        (_verdict((1, None), (2, None), (3, None)), None),
+        (_verdict((1, None), (3, None)), "ids missing [2]"),
+        (_verdict((1, None), (2, None), (2, None)), "repeated [2]"),
+        (_verdict((1, None), (2, None), (3, None), (4, None)), "unknown [4]"),
+        (_verdict((1, None), (2, 2), (3, None)), "item 2 has same_as 2"),
+        (_verdict((1, None), (2, None), (3, 7)), "item 3 has same_as 7"),
+    ],
+)
+def test_check_labels(verdict, problem):
+    result = check_labels(verdict, 3)
 
-    lines = summary_lines(judgments, META)
+    assert result is None if problem is None else problem in result
 
-    assert lines[0] == "Results (13 pairs, judge judge-model):"
-    assert "  ties: 4 (inconsistent: 3)" in lines
-    assert any(line.startswith("  A win rate excluding ties: 75% of 8") for line in lines)
-    assert lines[-1].startswith("  inconsistency rate: 25% of 12 judged pairs")
+
+def _labels(shown, categories, same_as=None):
+    same_as = same_as or {}
+    items = [
+        ItemLabel(doc_id=d, published_at="p", category=c, same_as_doc_id=same_as.get(d), reason="r")
+        for d, c in zip(shown, categories)
+    ]
+    return PairLabels(gsis_id="x", cutoff="c", a=shown, b=[], shown_order=shown, items=items)
+
+
+def test_label_agreement_counts_categories_and_item_pairs():
+    shown = ["1", "2", "3"]
+    stored = _labels(shown, ["player_role", "unrelated", "unrelated"], {"2": "1"})
+    fresh = _labels(shown[::-1], ["player_role", "unrelated", "game_context"][::-1])
+
+    result = label_agreement([(stored, fresh)])
+
+    # Item 3 changed category; the 1-2 group was split, while 1-3 and 2-3 stayed apart.
+    assert result == Recheck(pairs=1, items=3, same_category=2, item_pairs=3, same_grouping=2)
+    assert recheck_lines(result) == [
+        "Recheck (1 pairs re-labeled):",
+        "  category agreement: 67% of 3 items",
+        "  grouping agreement: 67% of 3 item pairs",
+    ]
+
+
+def _recheck_setup(monkeypatch, tmp_path):
+    news_dir = tmp_path / "news"
+    with NewsStore(news_dir) as store:
+        store.add_items([news_item(d) for d in ("a-item", "shared", "b-item")])
+    cfg_a, cfg_b = with_news_dir(news_dir), with_news_dir(news_dir, CFG_B)
+    stub_retrieval(monkeypatch, IDS)
+    LLMJudge(cfg_a, cfg_b, META, FakeLabeler(by_title)).run(SAMPLES, tmp_path / "run")
+    return cfg_a, cfg_b
+
+
+def test_recheck_relabels_with_a_fresh_shuffle_without_overwriting(monkeypatch, tmp_path):
+    cfg_a, cfg_b = _recheck_setup(monkeypatch, tmp_path)
+    before = (tmp_path / "run" / "labels.jsonl").read_text()
+    client = FakeLabeler(by_title)
+
+    result = LLMJudge(cfg_a, cfg_b, META, client, rng=random.Random(1)).recheck(SAMPLES, tmp_path / "run", n=1)
+
+    assert len(client.requests) == 1 and client.job_file is None
+    assert (result.pairs, result.items, result.same_category) == (1, 3, 3)
+    assert result.same_grouping == result.item_pairs == 3
+    assert (tmp_path / "run" / "labels.jsonl").read_text() == before
+
+
+def test_recheck_reports_disagreement(monkeypatch, tmp_path):
+    cfg_a, cfg_b = _recheck_setup(monkeypatch, tmp_path)
+
+    def all_unrelated(items):
+        return [ItemVerdict(id=i, category="unrelated", same_as=None, reason="r") for i, _ in items]
+
+    judge = LLMJudge(cfg_a, cfg_b, META, FakeLabeler(all_unrelated), rng=random.Random(0))
+    result = judge.recheck(SAMPLES, tmp_path / "run", n=5)
+
+    assert (result.pairs, result.items, result.same_category) == (2, 6, 4)  # each pair's a-item changed
