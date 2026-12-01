@@ -262,7 +262,10 @@ def test_player_bucket_ignores_ranker(monkeypatch):
     result = _bm25(items, tags)
 
     assert [entry.doc_id for entry in result.data.player] == ["p-irrelevant", "p-injury"]
-    assert all(entry.score is None for entry in result.data.player)
+    # Ranked by RecencyRanker, so the score is the publish timestamp.
+    assert [entry.score for entry in result.data.player] == [
+        (CUTOFF - timedelta(days=days)).timestamp() for days in (1, 2)
+    ]
 
 
 def test_selected_items_render_newest_first(monkeypatch):

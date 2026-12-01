@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ffassistant.answering.ranking.base import RankDoc, Ranker, ordered
+from ffassistant.answering.ranking.base import RankDoc, Ranker
 from ffassistant.clients.embedding_client import Embedder
 
 
@@ -21,9 +21,9 @@ class DenseRanker(Ranker):
         self._vectors = {doc_id: _unit(v) for doc_id, v in vectors.items()}
         self._embedder = embedder
 
-    def rank(self, query: str, candidates: list[RankDoc]) -> list[tuple[RankDoc, float]]:
+    def score(self, query: str, candidates: list[RankDoc]) -> list[tuple[RankDoc, float]]:
         embedded = [doc for doc in candidates if doc.doc_id in self._vectors]
         if not embedded:
             return []
         query_vector = _unit(self._embedder.query(query))
-        return ordered([(doc, float(self._vectors[doc.doc_id] @ query_vector)) for doc in embedded])
+        return [(doc, float(self._vectors[doc.doc_id] @ query_vector)) for doc in embedded]

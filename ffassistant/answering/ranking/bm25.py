@@ -5,7 +5,7 @@ from __future__ import annotations
 import bm25s
 import Stemmer
 
-from ffassistant.answering.ranking.base import RankDoc, Ranker, ordered
+from ffassistant.answering.ranking.base import RankDoc, Ranker
 
 _STEMMER = Stemmer.Stemmer("english")
 
@@ -25,13 +25,11 @@ class BM25Ranker(Ranker):
         if corpus:
             self._retriever.index(_tokenize([doc.text for doc in corpus]), show_progress=False)
 
-    def rank(self, query: str, candidates: list[RankDoc]) -> list[tuple[RankDoc, float]]:
+    def score(self, query: str, candidates: list[RankDoc]) -> list[tuple[RankDoc, float]]:
         if not candidates:
             return []
         query_tokens = _tokenize(query, return_ids=False)[0]
         scores = dict(
             zip((doc.doc_id for doc in self.corpus), self._retriever.get_scores(query_tokens))
         )
-        return ordered(
-            [(doc, float(scores[doc.doc_id])) for doc in candidates if scores[doc.doc_id] > 0]
-        )
+        return [(doc, float(scores[doc.doc_id])) for doc in candidates if scores[doc.doc_id] > 0]

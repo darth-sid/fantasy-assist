@@ -363,8 +363,9 @@ the `SourceResult` envelope (`source`, `status`, `as_of`, `data`, `error`).
   report, which is why roster status is shown too.
 - `news.py` (`NewsData`: `cutoff`, `player`, `team`, `opponent`, each a
   `list[NewsEntry]`; `NewsEntry`: `doc_id`, `source`, `published_at`, `title`,
-  `summary`, `url`, `score` (the ranker's score, None for the player bucket;
-  never rendered into the context)): `news(ctx, opponent, cutoff, cfg,
+  `summary`, `url`, `score` (the ranker's score, the publish timestamp for
+  the player bucket, None for entries rebuilt from doc_ids; never rendered
+  into the context)): `news(ctx, opponent, cutoff, cfg,
   fetched_before=None)`, the one source that takes extra arguments (the
   target-week opponent, the cutoff, the config, and an optional
   `fetched_before` that also drops items with `fetched_at >= fetched_before`,
@@ -378,8 +379,9 @@ the `SourceResult` envelope (`source`, `status`, `as_of`, `data`, `error`).
   first bucket it qualifies for (player, then team, then opponent); untagged
   items match none. The BM25 corpus is `store.items(tagged=True)` over the
   same window.
-  The player bucket is always newest first, capped at `news.top_k` (the newest
-  update about the player is what matters). The team and opponent buckets are
+  The player bucket is always newest first whatever `news.ranker` says (the
+  newest update about the player is what matters): `RecencyRanker(corpus)`'s
+  `top_k`, capped at `news.top_k`. The team and opponent buckets are
   ranked by `news.ranker` against their query template (`news_query(ctx,
   opponent, bucket, cfg.news)`), capped at `news.team_top_k` /
   `news.opponent_top_k`,
@@ -391,10 +393,14 @@ the `SourceResult` envelope (`source`, `status`, `as_of`, `data`, `error`).
 
 `answering/ranking/` is a package, one module per ranker. `base.py` holds what
 they share: `RankDoc` (`doc_id`, `text`, `published_at`), the `Ranker` ABC
-(constructed once over a corpus, any index built in `__init__`; one method,
-`rank(query, candidates) -> list[(RankDoc, score)]` in rank order), and
-`ordered` (highest score first, ties to the newer document). The package
-exports `RankDoc`, `Ranker`, `ordered`, and the rankers. `news()` builds the
+(constructed once over a corpus, any index built in `__init__`). A ranker
+only implements `score(query, candidates) -> list[(RankDoc, score)]`, in any
+order, leaving out candidates it won't rank (scoring is per query, not per
+item, so BM25 scores the corpus once and dense embeds the query once). The
+base's `top_k(query, candidates, k)` orders them (highest score first, ties
+to the newer document) and keeps the first k, or all of them when `k < 0`;
+there's no separate `rank`. `news` uses `top_k` to cap all three buckets.
+The package exports `RankDoc`, `Ranker`, and the rankers. `news()` builds the
 ranker `news.ranker` names with a `match` (an unknown name is a news
 `error`). `news` builds one ranker per call and uses it for both the team and the
 opponent query, so the index is never rebuilt between queries.
@@ -1193,3 +1199,12 @@ The **body is authoritative** (current state); the log is provenance.
   against the repo root), not fastembed's default under the system temp
   folder, which macOS can clear and launchd may not share. Kept out of
   `data/`, which holds data that can't be re-downloaded.
+- 2026-11-30 — Capping a ranked bucket is `Ranker.top_k(query, candidates,
+  k)` on the base class (the first k of `rank`), not a slice in `news.py`.
+- 2026-11-30 — The player bucket is capped through `RecencyRanker.top_k`
+  too (same newest-first behavior, now with timestamp scores), so all three
+  buckets go through a ranker. Rankers only implement a per-query
+  `score(query, candidates)` (per-item scoring would repeat BM25's corpus pass
+  and dense's query embedding per candidate); `Ranker.top_k(query,
+  candidates, k)` sorts and caps, with `k < 0` meaning all. `rank` and
+  `ordered` are gone.

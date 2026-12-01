@@ -18,7 +18,7 @@ class NewsEntry:
     title: str
     summary: str
     url: str
-    score: float | None = None  # ranker score; None for the player bucket
+    score: float | None = None  # ranker score (a timestamp for the player bucket); None when rebuilt
 
 
 @dataclass
@@ -72,7 +72,7 @@ def _rank_bucket(
 ) -> list[NewsEntry]:
     by_id = {item.doc_id: item for item in candidates}
     candidate_docs = [doc for doc in ranker.corpus if doc.doc_id in by_id]
-    ranked = ranker.rank(query, candidate_docs)[:top_k]
+    ranked = ranker.top_k(query, candidate_docs, top_k)
     selected = [news_entry(by_id[doc.doc_id], max_chars, score) for doc, score in ranked]
     return sorted(selected, key=lambda entry: entry.published_at, reverse=True)
 
@@ -136,7 +136,10 @@ def news(
             as_of=as_of,
             data=NewsData(
                 cutoff=as_of,
-                player=[news_entry(item, max_chars) for item in buckets["player"][: news_cfg.top_k]],
+                # The player's own news is always newest first, whatever news.ranker says.
+                player=_rank_bucket(
+                    RecencyRanker(corpus), "", buckets["player"], news_cfg.top_k, max_chars
+                ),
                 team=_rank_bucket(
                     ranker,
                     news_query(ctx, opponent, "team", news_cfg),
