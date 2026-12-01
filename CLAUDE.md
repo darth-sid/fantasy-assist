@@ -1,7 +1,8 @@
 # CLAUDE.md — Fantasy Football Start/Sit RAG Assistant
 
-See [README.md](README.md) for project purpose and structure. This file grows as
-process/design decisions land (see Maintaining this file).
+See [README.md](README.md) for setup and usage; structure and design live
+here (Current edge). This file grows as process/design decisions land (see
+Maintaining this file).
 
 ## Working agreement (read first)
 
@@ -1208,3 +1209,8 @@ The **body is authoritative** (current state); the log is provenance.
   and dense's query embedding per candidate); `Ranker.top_k(query,
   candidates, k)` sorts and caps, with `k < 0` meaning all. `rank` and
   `ordered` are gone.
+- 2026-11-30 — README.md is a usage guide only (setup, asking a question,
+  running and scheduling the collector, choosing a ranker, running evals,
+  tests). Structure and design live in CLAUDE.md's Current edge, which
+  already covered everything the README's structure section said; no
+  separate design doc.
