@@ -125,10 +125,10 @@ cron), and three sections: `llm` (`LLMConfig`: `provider` `anthropic`,
 `lookback_days` 14, `max_summary_chars` 500, `ranker` `bm25`, `recency`, or
 `dense`, the query templates `query_team` / `query_opponent` (keyword bags for
 BM25) and `query_team_dense` / `query_opponent_dense` (sentences, used when
-`ranker` is `dense`), all with placeholders `{player}`, `{position_words}`,
-`{team}`, `{opponent}` (the last two filled as `Cincinnati Bengals (CIN)`),
-`position_words` (QB/RB/WR/TE/K -> words for
-`{position_words}`), `embedding_model` (`BAAI/bge-small-en-v1.5`, the
+`ranker` is `dense`), all with placeholders `{player}`, `{team}`,
+`{opponent}` (the last two filled as `Cincinnati Bengals (CIN)`); the team
+templates name every offensive position for every player, since any of them
+can change a player's outlook, `embedding_model` (`BAAI/bge-small-en-v1.5`, the
 fastembed model items are embedded with), and `embedding_cache_dir`
 (`.cache/fastembed`, where downloaded models live; resolved against the repo
 root like `news_dir`, gitignored)). There is no current-week
@@ -1292,3 +1292,16 @@ The **body is authoritative** (current state); the log is provenance.
   abbreviation, so BM25 and dense queries match news that says "Bengals" or
   "Cincinnati". Names come from `load_teams` via `team_names()`, passed into
   `news_query` explicitly.
+- 2026-12-02 — Query templates rewritten in the news's own vocabulary:
+  RotoWire reports practice participation and status ("limited
+  participant", "non-participant", "ruled out") and almost never names a
+  position (0% of its items name a defensive position, 5% an offensive
+  one), so BM25 queries lead with those words, the team query names the
+  offensive teammates that affect a player, the opponent query the defensive
+  units, and the dense templates ask for an update about a team's offensive
+  player / opponent's defensive player.
+- 2026-12-02 — `position_words` and the `{position_words}` placeholder are
+  gone: the team templates list every offensive position (and passing,
+  receiving, rushing) for every player, since a QB's injury matters to an RB
+  too, and the per-position words only repeated what the templates already
+  said.

@@ -45,7 +45,6 @@ class NewsConfig(_Section):
     query_opponent: str
     query_team_dense: str
     query_opponent_dense: str
-    position_words: dict[str, str]
     embedding_model: str
     embedding_cache_dir: Path
 

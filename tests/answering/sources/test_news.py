@@ -285,7 +285,7 @@ def test_selected_items_render_newest_first(monkeypatch):
 def test_news_query_fills_placeholders():
     query = news_module.news_query(CTX, "ARI", "team", CFG.news, TEAM_NAMES)
 
-    assert query.startswith("tight end role workload")
+    assert query.startswith("quarterback passing receiver")
 
 
 def test_teams_expand_to_full_name_and_abbreviation():
@@ -385,5 +385,5 @@ def test_dense_ranker_uses_the_dense_query_templates():
 
     team = news_module.news_query(CTX, "ARI", "team", dense, TEAM_NAMES)
     opponent = news_module.news_query(CTX, "ARI", "opponent", dense, TEAM_NAMES)
-    assert team.startswith("News about the Los Angeles Rams (LA) tight end")
-    assert opponent.startswith("News about the Arizona Cardinals (ARI) defense")
+    assert "a Los Angeles Rams (LA) offensive player who affects Terrance Ferguson:" in team
+    assert "Arizona Cardinals (ARI) defensive player" in opponent

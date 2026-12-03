@@ -20,26 +20,27 @@ news:
   lookback_days: 14
   max_summary_chars: 500
   ranker: bm25  # "recency", "bm25", or "dense"; team and opponent buckets only
-  # Placeholders: {player}, {position_words}, {team}, {opponent}
+  # Placeholders: {player}, {team}, {opponent}
   # ({team} / {opponent} fill in as the full name plus abbreviation, e.g. Cincinnati Bengals (CIN))
+  # BM25 templates use the news's own words: RotoWire reports practice participation and status
+  # ("limited participant", "ruled out") and almost never names a player's position.
+  # Every offensive position is listed for every player: any of them can change a player's outlook.
   query_team: >-
-    {position_words} role workload targets carries snaps teammate injury questionable out
-    returns depth chart starter
+    quarterback passing receiver receiving tight end running back rushing backfield offensive line
+    injury questionable doubtful ruled out limited non-participant practice return activated
+    reserve role starter snaps targets carries workload depth chart
   query_opponent: >-
-    {opponent} defense injury questionable out returns secondary cornerback safety linebacker
-    pass rush starter
+    {opponent} defense defensive cornerback safety linebacker edge rusher lineman
+    injury questionable doubtful ruled out limited non-participant practice return activated
+    reserve sacks interception tackles
   # Used instead of the two above when ranker is "dense": sentences suit embeddings better.
   query_team_dense: >-
-    News about the {team} {position_words} that changes how much {player} plays or produces
-    this week: injuries, role and depth chart changes, workload, teammates in or out.
+    Injury, practice, or role update for a {team} offensive player who affects {player}: the
+    quarterback, receivers, tight end, running backs, or offensive line ruled out, limited,
+    returning, or changing roles.
   query_opponent_dense: >-
-    News about the {opponent} defense this week: injured or returning defenders, secondary
-    and pass rush, players ruled out or questionable.
+    Injury or availability update for a {opponent} defensive player such as a cornerback,
+    safety, linebacker, or pass rusher: practice participation, questionable, ruled out, or
+    returning.
   embedding_model: BAAI/bge-small-en-v1.5  # fastembed model; items are embedded at index time
   embedding_cache_dir: .cache/fastembed  # downloaded models, relative to the repo root
-  position_words:
-    QB: quarterback passing
-    RB: running back rushing backfield
-    WR: wide receiver receivers
-    TE: tight end
-    K: kicker

@@ -72,7 +72,6 @@ def news_query(
         template = {"team": cfg.query_team, "opponent": cfg.query_opponent}[bucket]
     return template.format(
         player=ctx.player_name,
-        position_words=cfg.position_words.get(ctx.position, ""),
         team=_team_label(ctx.team, names),
         opponent=_team_label(opponent, names),
     )
