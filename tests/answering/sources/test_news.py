@@ -10,6 +10,7 @@ from ffassistant.answering.sources.news import news
 from ffassistant.ingest.models import NewsItem, NewsTags
 from ffassistant.ingest.store import NewsStore
 from tests.conftest import TEAM_NAMES
+from tests.fake_embedder import FakeEmbedder
 from tests.helpers import CFG, with_news, with_news_dir
 
 CUTOFF = datetime(2026, 11, 15, 18, 0, tzinfo=timezone.utc)
@@ -347,11 +348,11 @@ def test_unknown_ranker_is_a_news_error():
 
 def _embedded(items: list[NewsItem], tags: list[NewsTags]) -> None:
     from ffassistant.ingest.index import embedding_text
-    from tests.fake_embedder import FakeEmbedder
 
     _store(items, tags)
     with NewsStore(_NEWS_DIR) as store:
-        vectors = FakeEmbedder().documents([embedding_text(i) for i in items])
+        by_id = {t.doc_id: t for t in tags}
+        vectors = FakeEmbedder().documents([embedding_text(i, by_id.get(i.doc_id)) for i in items])
         store.set_vectors(CFG.news.embedding_model, {i.doc_id: v for i, v in zip(items, vectors)})
 
 
@@ -387,3 +388,25 @@ def test_dense_ranker_uses_the_dense_query_templates():
     opponent = news_module.news_query(CTX, "ARI", "opponent", dense, TEAM_NAMES)
     assert "a Los Angeles Rams (LA) offensive player who affects Terrance Ferguson:" in team
     assert "Arizona Cardinals (ARI) defensive player" in opponent
+
+
+def _defender_and_receiver():
+    # Same RotoWire-style wording; only the tagged players' positions tell them apart.
+    items = [
+        _item("wr", title="Smith: Limited at practice", published=CUTOFF - timedelta(days=1)),
+        _item("cb", title="Jones: Limited at practice", published=CUTOFF - timedelta(days=2)),
+    ]
+    tags = [
+        NewsTags(doc_id="wr", player_ids=["p-wr"], teams=["ARI"], positions=["WR"]),
+        NewsTags(doc_id="cb", player_ids=["p-cb"], teams=["ARI"], positions=["DB"]),
+    ]
+    return items, tags
+
+
+def test_bm25_ranks_on_the_tagged_players_positions():
+    items, tags = _defender_and_receiver()
+
+    result = _run(items, tags, ranker="bm25", query_opponent="{opponent} defense cornerback", opponent_top_k=1)
+
+    # Same wording; only the cornerback's position terms match, so it beats the newer receiver item.
+    assert [e.doc_id for e in result.data.opponent] == ["cb"]

@@ -112,3 +112,10 @@ def test_find_matches_player_names_in_any_case(monkeypatch):
     mentions = _gazetteer(monkeypatch).find("JOE THUNEY and sauce gardner")
 
     assert mentions.players == [[("00-4", "CHI")], [("00-3", "IND")]]
+
+
+def test_positions_come_from_each_players_latest_roster_row(monkeypatch):
+    positions = _gazetteer(monkeypatch).positions
+
+    assert (positions["00-1"], positions["00-2"], positions["00-3"]) == ("QB", "LB", "CB")
+    assert None not in positions

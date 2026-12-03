@@ -38,6 +38,7 @@ class Gazetteer:
 
     players: dict[str, list[tuple[str, str]]]  # name key -> [(gsis_id, team)]; several on a name clash
     teams: dict[str, str]  # alias, case preserved ("Raiders") -> team abbreviation
+    positions: dict[str, str] = field(default_factory=dict)  # gsis_id -> roster position (QB, DB, ...)
     _pattern: re.Pattern = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -60,14 +61,17 @@ class Gazetteer:
         return mentions
 
 
-def _players(rosters: pl.DataFrame) -> dict[str, list[tuple[str, str]]]:
-    latest = (
+def _latest(rosters: pl.DataFrame) -> pl.DataFrame:
+    return (
         rosters.filter(pl.col("gsis_id").is_not_null())
         .sort("week")
         .group_by("gsis_id", maintain_order=True)
         .last()
         .sort("gsis_id")
     )
+
+
+def _players(latest: pl.DataFrame) -> dict[str, list[tuple[str, str]]]:
     players: dict[str, list[tuple[str, str]]] = defaultdict(list)
     for row in latest.iter_rows(named=True):
         players[name_key(row["full_name"])].append((row["gsis_id"], row["team"]))
@@ -95,4 +99,10 @@ def load_gazetteer(season: int) -> Gazetteer:
     """Builds the gazetteer from the season's roster (every position) and current teams."""
     rosters = load_rosters(season)
     current = set(rosters["team"].drop_nulls().unique().to_list())
-    return Gazetteer(players=_players(rosters), teams=_teams(load_teams(), current))
+    latest = _latest(rosters)
+    positions = dict(zip(latest["gsis_id"], latest["position"]))
+    return Gazetteer(
+        players=_players(latest),
+        teams=_teams(load_teams(), current),
+        positions={gsis_id: pos for gsis_id, pos in positions.items() if pos},
+    )

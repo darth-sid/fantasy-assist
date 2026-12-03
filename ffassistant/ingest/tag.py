@@ -10,7 +10,7 @@ def _resolve(candidates: list[tuple[str, str]], named_teams: set[str]) -> list[t
 
 
 def tag(item: NewsItem, gazetteer: Gazetteer) -> NewsTags:
-    """Tags a news item with the players (gsis_ids) and teams it mentions."""
+    """Tags a news item with the players (gsis_ids) and teams it mentions, and those players' positions."""
     title, summary = gazetteer.find(item.title), gazetteer.find(item.summary)
     named_teams = title.teams | summary.teams
 
@@ -24,8 +24,10 @@ def tag(item: NewsItem, gazetteer: Gazetteer) -> NewsTags:
         players = [p for c in title.players + summary.players for p in _resolve(c, named_teams)]
         teams = named_teams | {team for _, team in players}
 
+    player_ids = sorted({gsis_id for gsis_id, _ in players})
     return NewsTags(
         doc_id=item.doc_id,
-        player_ids=sorted({gsis_id for gsis_id, _ in players}),
+        player_ids=player_ids,
         teams=sorted(teams),
+        positions=sorted({gazetteer.positions[p] for p in player_ids if p in gazetteer.positions}),
     )

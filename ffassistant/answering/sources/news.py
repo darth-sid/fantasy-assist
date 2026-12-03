@@ -125,13 +125,16 @@ def news(
                 return SourceResult(source=source, status="empty", as_of=as_of)
 
             # Term weights come from every tagged item in the window, not just one bucket's candidates.
+            tagged = store.items(tagged=True, **window)
+            # Position terms let a query tell a cornerback's news from a receiver's; most items never say.
+            terms = {t.doc_id: t.position_text for t in store.tags([item.doc_id for item in tagged])}
             corpus = [
                 RankDoc(
                     item.doc_id,
-                    f"{item.title} {_clean_summary(item, max_chars)}",
+                    f"{item.title} {_clean_summary(item, max_chars)} {terms.get(item.doc_id, '')}".rstrip(),
                     _published(item),
                 )
-                for item in store.items(tagged=True, **window)
+                for item in tagged
             ]
             match news_cfg.ranker:
                 case "recency":

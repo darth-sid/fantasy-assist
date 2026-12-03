@@ -141,7 +141,7 @@ class NewsStore:
             scope = f" AND doc_id IN ({', '.join('?' * len(ids))})"
             params = ids
         found = {
-            row["doc_id"]: NewsTags(doc_id=row["doc_id"], player_ids=[], teams=[])
+            row["doc_id"]: NewsTags(doc_id=row["doc_id"], player_ids=[], teams=[], positions=[])
             for row in self._db.execute(
                 f"SELECT doc_id FROM items WHERE tagged = 1{scope} ORDER BY rowid", params
             )
@@ -153,7 +153,9 @@ class NewsStore:
         )
         for row in rows:
             entry = found[row["doc_id"]]
-            (entry.player_ids if row["kind"] == "player" else entry.teams).append(row["value"])
+            {"player": entry.player_ids, "team": entry.teams, "position": entry.positions}[row["kind"]].append(
+                row["value"]
+            )
         return list(found.values())
 
     def set_tags(self, tags: Iterable[NewsTags]) -> None:
@@ -193,6 +195,7 @@ class NewsStore:
             self._db.executemany(
                 "INSERT INTO tags (doc_id, kind, value) VALUES (?, ?, ?)",
                 [(entry.doc_id, "player", p) for p in entry.player_ids]
-                + [(entry.doc_id, "team", t) for t in entry.teams],
+                + [(entry.doc_id, "team", t) for t in entry.teams]
+                + [(entry.doc_id, "position", p) for p in entry.positions],
             )
             self._db.execute("UPDATE items SET tagged = 1 WHERE doc_id = ?", (entry.doc_id,))

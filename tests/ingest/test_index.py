@@ -1,3 +1,5 @@
+import numpy as np
+
 import ffassistant.ingest.index as index_module
 from ffassistant.ingest.store import NewsStore
 from ffassistant.ingest.gazetteer import Gazetteer
@@ -63,4 +65,26 @@ def test_embedding_text_is_title_and_summary_without_boilerplate():
         update={"summary": "Big night. Visit RotoWire.com for more analysis on this update."}
     )
 
-    assert embedding_text(item) == "Raiders win. Big night."
+    assert embedding_text(item, None) == "Raiders win. Big night."
+    tags = NewsTags(doc_id="a", player_ids=["cb"], teams=["LV"], positions=["DB"])
+    assert embedding_text(item, tags) == "Raiders win. Big night. cornerback safety secondary defense"
+
+
+def test_embedded_text_carries_the_tagged_players_positions(monkeypatch, tmp_path):
+    cfg = _setup(monkeypatch, tmp_path)
+    with NewsStore(tmp_path) as store:
+        store.set_tags([NewsTags(doc_id="b", player_ids=["cb"], teams=["BUF"], positions=["DB"])])
+    embedded: list[str] = []
+
+    class Recording:
+        def documents(self, texts):
+            embedded.extend(texts)
+            return [np.ones(4, dtype=np.float32) for _ in texts]
+
+    monkeypatch.setattr(index_module, "get_embedder", lambda model, cache_dir: Recording())
+
+    assert index(cfg) == (0, 2)
+
+    assert embedded == ["Raiders win", "Bills win cornerback safety secondary defense"]
+    with NewsStore(tmp_path) as store:
+        assert set(store.vectors(cfg.news.embedding_model, ["a", "b"])) == {"a", "b"}

@@ -115,3 +115,11 @@ def test_vectors_round_trip_per_model(store):
 
     store.set_vectors("m1", {"a": np.array([2.0, 2.0])})  # re-embedding replaces
     assert store.vectors("m1", ["a"])["a"].tolist() == [2.0, 2.0]
+
+
+def test_tag_positions_round_trip(store):
+    store.add_items([_item("a")])
+    tags = NewsTags(doc_id="a", player_ids=["00-1"], teams=["PIT"], positions=["DB"])
+    store.set_tags([tags])
+
+    assert store.tags(["a"]) == [tags]

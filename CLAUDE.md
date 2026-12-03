@@ -204,8 +204,10 @@ retrieval reads. **Dependency rule:** `ingest/` imports nothing from
   name first and non-overlapping, so `Parker Washington` is a player and not
   the WAS city alias. `name_key`: lowercase, curly quotes straightened,
   periods removed, whitespace collapsed, a trailing `jr`/`sr`/`ii`/`iii`/`iv`
-  removed.
-- `ingest/tag.py`: `tag(item, gazetteer) -> NewsTags`. **Shared names:** a
+  removed. `positions`: gsis_id -> roster `position` (QB, WR, OL, DL, LB, DB,
+  ...) from the same latest row.
+- `ingest/tag.py`: `tag(item, gazetteer) -> NewsTags`, including the tagged
+  players' `positions` (deduped, sorted). **Shared names:** a
   mention matching several players tags only those whose team the item names
   (a team alias in its title or summary); if none of them is named, every match
   is tagged. `rotowire`: players from the title text before the first `": "`
@@ -221,9 +223,10 @@ retrieval reads. **Dependency rule:** `ingest/` imports nothing from
   `store.items(unembedded=news.embedding_model)` and `set_vectors`;
   `--rebuild` re-tags (`replace_tags`) and re-embeds every item (after a
   tagger or model change, or to pick up roster moves). Tags are saved before
-  embedding starts, and the model only loads when there's something to
-  embed. `embedding_text(item)` is the title plus `item.body` (the summary
-  without RotoWire's boilerplate), not truncated. Prints `tagged N items,
+  embedding starts, since the embedded text uses them, and the model only
+  loads when there's something to embed. `embedding_text(item, tags)` is the
+  title plus `item.body` (the summary without RotoWire's boilerplate), not
+  truncated, plus the tagged players' `NewsTags.position_text`. Prints `tagged N items,
   embedded M` (poll prints the same after `index:`).
 - `ingest/migrate.py` (`python -m ffassistant.ingest.migrate [--config
   path]`): one-off import of the old `data/news/items.jsonl` into the
@@ -242,7 +245,8 @@ retrieval reads. **Dependency rule:** `ingest/` imports nothing from
   `url`, `source`, `title`, `summary`, `published_at`, `fetched_at` (ISO
   8601 UTC strings, which order correctly as text), `raw` (JSON), `tagged`
   (0 / 1)): append-only, kept forever, no raw XML snapshots. `tags`
-  (`doc_id`, `kind` `player` | `team`, `value` gsis_id | abbreviation;
+  (`doc_id`, `kind` `player` | `team` | `position`, `value` gsis_id |
+  abbreviation | roster position;
   primary key all three): rebuildable from the items at any time. An item
   with no mentions is `tagged = 1` with no tag rows. `embeddings` (`doc_id`,
   `model`, `vector` float32 BLOB; primary key `(doc_id, model)`, so a model
@@ -448,7 +452,15 @@ index is built over the whole corpus, i.e. every tagged item in the lookback
 window across all teams, so term weights come from a larger sample than one
 bucket; scores are then read for the bucket's candidates, and zero scores are
 dropped.
-Document text is `title + " " + cleaned summary`.
+Document text is `title + " " + cleaned summary + " " + NewsTags.position_text`
+(the item's stored tags), and the dense vectors are embedded with the same
+position terms (`embedding_text`). No roster is loaded at ranking time:
+positions come from the tags. `NewsTags.position_text`
+(`ingest/models.py`) turns the tagged players' positions into words, e.g. DB
+-> `cornerback safety secondary defense`, WR -> `wide receiver offense`, each
+word once, specialists none; the map is a constant there, not config.
+RotoWire items almost never name a position, so without it a query can't
+tell an opposing cornerback's injury from an opposing receiver's.
 
 `answering/context.py`: `render_context(validated, players)` renders the raw
 prompt, week, and scoring format, then one `Could not resolve "<mention>":
@@ -1300,6 +1312,18 @@ The **body is authoritative** (current state); the log is provenance.
   offensive teammates that affect a player, the opponent query the defensive
   units, and the dense templates ask for an update about a team's offensive
   player / opponent's defensive player.
+- 2026-12-02 — Ranking text always carries the tagged players' position
+  terms (an `enrich_positions` flag and separate `+positions` vectors for
+  side-by-side evals were tried, then dropped for always-on): BM25 appends
+  them when building the corpus, and dense vectors are embedded with them.
+  The tagger records the tagged players' roster positions as `position` tag rows
+  (from the gazetteer's roster), `NewsTags.position_text` maps them to words
+  (a constant in `ingest/models.py`, not config), and both rankers read
+  them from the stored tags; existing data needs `index --rebuild`.
+  Live check: helps dense
+  opponent picks (CHI: a CB update replaced a duplicate TE item); no change
+  for BM25 where the opponent's window has almost no defender news (CLE: 1
+  of 32 items), since BM25 can lift matches but not demote offense items.
 - 2026-12-02 — `position_words` and the `{position_words}` placeholder are
   gone: the team templates list every offensive position (and passing,
   receiving, rushing) for every player, since a QB's injury matters to an RB

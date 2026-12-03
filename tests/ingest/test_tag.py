@@ -1,5 +1,5 @@
 from ffassistant.ingest.gazetteer import Gazetteer
-from ffassistant.ingest.models import NewsItem
+from ffassistant.ingest.models import NewsItem, NewsTags
 from ffassistant.ingest.tag import tag
 
 GAZETTEER = Gazetteer(
@@ -112,3 +112,23 @@ def test_name_keys_handle_periods_suffixes_and_curly_apostrophes():
 
     assert tags.player_ids == ["00-4", "00-5", "00-6"]
     assert tags.teams == ["ARI", "CIN", "PHI"]
+
+
+def test_tags_record_the_tagged_players_positions():
+    gazetteer = Gazetteer(
+        players=GAZETTEER.players, teams=GAZETTEER.teams, positions={"00-6": "WR", "00-7": "WR", "00-1": "TE"}
+    )
+
+    tags = tag(_item("Ja'Marr Chase and Parker Washington lead the way"), gazetteer)
+
+    assert tags.positions == ["WR"]  # each position once
+    assert tag(_item("Nobody here"), gazetteer).positions == []
+
+
+def test_position_text_lists_each_word_once():
+    def text(positions):
+        return NewsTags(doc_id="d", player_ids=[], teams=[], positions=positions).position_text
+
+    assert text(["DB"]) == "cornerback safety secondary defense"
+    assert text(["DB", "WR"]) == "cornerback safety secondary defense wide receiver offense"
+    assert text(["K", "LS"]) == ""

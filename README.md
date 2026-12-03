@@ -111,6 +111,11 @@ ranked by `news.ranker` in `config.yaml`:
 - `dense`: embedding similarity to `news.query_team_dense` / `news.query_opponent_dense`
 - `recency`: newest first
 
+Both BM25 and dense rank each item with its tagged players' positions
+appended ("cornerback safety secondary defense"), since most news never says
+a player's position. Positions are recorded when items are tagged, so after
+upgrading run `python -m ffassistant.ingest.index --rebuild` once.
+
 Rerun a question with `--debug` to see what each ranker picks.
 
 ## Comparing configs
