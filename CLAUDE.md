@@ -126,7 +126,8 @@ cron), and three sections: `llm` (`LLMConfig`: `provider` `anthropic`,
 `dense`, the query templates `query_team` / `query_opponent` (keyword bags for
 BM25) and `query_team_dense` / `query_opponent_dense` (sentences, used when
 `ranker` is `dense`), all with placeholders `{player}`, `{position_words}`,
-`{team}`, `{opponent}`, `position_words` (QB/RB/WR/TE/K -> words for
+`{team}`, `{opponent}` (the last two filled as `Cincinnati Bengals (CIN)`),
+`position_words` (QB/RB/WR/TE/K -> words for
 `{position_words}`), `embedding_model` (`BAAI/bge-small-en-v1.5`, the
 fastembed model items are embedded with), and `embedding_cache_dir`
 (`.cache/fastembed`, where downloaded models live; resolved against the repo
@@ -411,7 +412,10 @@ the `SourceResult` envelope (`source`, `status`, `as_of`, `data`, `error`).
   newest update about the player is what matters): `RecencyRanker(corpus)`'s
   `top_k`, capped at `news.top_k`. The team and opponent buckets are
   ranked by `news.ranker` against their query template (`news_query(ctx,
-  opponent, bucket, cfg.news)`), capped at `news.team_top_k` /
+  opponent, bucket, cfg.news, names)`, where `names` is `team_names()`, abbreviation
+  -> full name from `load_teams`, so `{team}` / `{opponent}` become
+  `Cincinnati Bengals (CIN)` and match news that names the team either way;
+  an unknown abbreviation is left as is), capped at `news.team_top_k` /
   `news.opponent_top_k`,
   then rendered newest first. Summaries
   have RotoWire's trailing `Visit RotoWire.com for more analysis on this
@@ -1283,3 +1287,8 @@ The **body is authoritative** (current state); the log is provenance.
   and the approval view show the same block; the rubric says to trust it
   over memory (new `rubric_version`). Injury designations can leak into
   frozen evals, as they already did.
+- 2026-12-02 — Query templates fill `{team}` / `{opponent}` with the full
+  name plus abbreviation (`Cincinnati Bengals (CIN)`) instead of the bare
+  abbreviation, so BM25 and dense queries match news that says "Bengals" or
+  "Cincinnati". Names come from `load_teams` via `team_names()`, passed into
+  `news_query` explicitly.

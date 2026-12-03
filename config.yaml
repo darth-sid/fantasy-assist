@@ -21,6 +21,7 @@ news:
   max_summary_chars: 500
   ranker: bm25  # "recency", "bm25", or "dense"; team and opponent buckets only
   # Placeholders: {player}, {position_words}, {team}, {opponent}
+  # ({team} / {opponent} fill in as the full name plus abbreviation, e.g. Cincinnati Bengals (CIN))
   query_team: >-
     {position_words} role workload targets carries snaps teammate injury questionable out
     returns depth chart starter

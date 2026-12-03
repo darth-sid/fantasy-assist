@@ -9,7 +9,7 @@ from ffassistant.answering.models import Answer, Citation, PlayerInputs
 from ffassistant.answering.player_context import player_context
 from ffassistant.answering.sources.defense import defense
 from ffassistant.answering.sources.injuries import injuries
-from ffassistant.answering.sources.news import NewsEntry, news, news_query
+from ffassistant.answering.sources.news import NewsEntry, news, news_query, team_names
 from ffassistant.answering.sources.recent_stats import recent_stats
 from ffassistant.answering.sources.schedule import news_cutoff, schedule, target_week
 from ffassistant.answering.sources.team_context import team_context
@@ -111,6 +111,7 @@ def _ranking_lines(
 
 def _print_news_ranking(players: list[PlayerInputs], news_cfg: NewsConfig) -> None:
     print("--- News ranking ---")
+    names = team_names()
     for inputs in players:
         ctx, result = inputs.ctx, inputs.news
         print(f"## {ctx.player_name} ({ctx.team})")
@@ -119,8 +120,8 @@ def _print_news_ranking(players: list[PlayerInputs], news_cfg: NewsConfig) -> No
             continue
         opponent = target_week(inputs.schedule, ctx.week).opponent
         ranker = news_cfg.ranker
-        team_query = news_query(ctx, opponent, "team", news_cfg)
-        opponent_query = news_query(ctx, opponent, "opponent", news_cfg)
+        team_query = news_query(ctx, opponent, "team", news_cfg, names)
+        opponent_query = news_query(ctx, opponent, "opponent", news_cfg, names)
         lines = _ranking_lines(
             f"{ctx.team} team news", ranker, team_query, result.data.team
         )

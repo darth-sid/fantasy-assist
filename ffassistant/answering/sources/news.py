@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from ffassistant.answering.models import ResolvedContext, SourceResult
 from ffassistant.answering.ranking import BM25Ranker, DenseRanker, RankDoc, Ranker, RecencyRanker
 from ffassistant.clients.embedding_client import get_embedder
+from ffassistant.clients.nflreadpy_client import load_teams
 from ffassistant.config import Config, NewsConfig
 from ffassistant.ingest.models import NewsItem
 from ffassistant.ingest.store import NewsStore
@@ -49,8 +50,22 @@ def news_entry(item: NewsItem, max_chars: int, score: float | None = None) -> Ne
     )
 
 
-def news_query(ctx: ResolvedContext, opponent: str, bucket: str, cfg: NewsConfig) -> str:
-    """Fills in the team or opponent query template for this player (the dense pair for dense)."""
+def team_names() -> dict[str, str]:
+    """Team abbreviation -> full name (CIN -> Cincinnati Bengals); abbreviations are unique."""
+    teams = load_teams()
+    return dict(zip(teams["team_abbr"], teams["team_name"]))
+
+
+def _team_label(abbr: str, names: dict[str, str]) -> str:
+    # Both forms, so a query matches news that says "Bengals" or "Cincinnati" as well as "CIN".
+    return f"{names[abbr]} ({abbr})" if abbr in names else abbr
+
+
+def news_query(
+    ctx: ResolvedContext, opponent: str, bucket: str, cfg: NewsConfig, names: dict[str, str]
+) -> str:
+    """Fills in the team or opponent query template for this player (the dense pair for dense);
+    {team} and {opponent} become the full name plus abbreviation, from names (team_names())."""
     if cfg.ranker == "dense":
         template = {"team": cfg.query_team_dense, "opponent": cfg.query_opponent_dense}[bucket]
     else:
@@ -58,8 +73,8 @@ def news_query(ctx: ResolvedContext, opponent: str, bucket: str, cfg: NewsConfig
     return template.format(
         player=ctx.player_name,
         position_words=cfg.position_words.get(ctx.position, ""),
-        team=ctx.team,
-        opponent=opponent,
+        team=_team_label(ctx.team, names),
+        opponent=_team_label(opponent, names),
     )
 
 
@@ -95,6 +110,7 @@ def news(
             published_before=cutoff,
             fetched_before=fetched_before,
         )
+        names = team_names()
         with NewsStore(cfg.news_dir) as store:
             # Each item lands in the first bucket it qualifies for: player, then team, then opponent.
             buckets: dict[str, list[NewsItem]] = {}
@@ -142,14 +158,14 @@ def news(
                 ),
                 team=_rank_bucket(
                     ranker,
-                    news_query(ctx, opponent, "team", news_cfg),
+                    news_query(ctx, opponent, "team", news_cfg, names),
                     buckets["team"],
                     news_cfg.team_top_k,
                     max_chars,
                 ),
                 opponent=_rank_bucket(
                     ranker,
-                    news_query(ctx, opponent, "opponent", news_cfg),
+                    news_query(ctx, opponent, "opponent", news_cfg, names),
                     buckets["opponent"],
                     news_cfg.opponent_top_k,
                     max_chars,

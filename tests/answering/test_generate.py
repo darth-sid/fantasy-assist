@@ -207,7 +207,7 @@ def test_debug_prints_news_ranking_block(monkeypatch, capsys):
     )
     news_result = SourceResult(source="news", status="ok", as_of=NOW.isoformat(), data=data)
     monkeypatch.setattr(generate_module, "news", lambda ctx, opponent, cutoff, cfg: news_result)
-    monkeypatch.setattr(generate_module, "news_query", lambda ctx, opp, bucket, cfg: f"q-{bucket}-{opp}")
+    monkeypatch.setattr(generate_module, "news_query", lambda ctx, opp, bucket, cfg, names: f"q-{bucket}-{opp}")
     reply = StructuredResponse(parsed=GeneratedAnswer(answer="ok", cited_doc_ids=[]), usage=None)
     monkeypatch.setattr(generate_module, "get_llm_client", lambda llm: FakeClient(lambda **kw: reply))
 

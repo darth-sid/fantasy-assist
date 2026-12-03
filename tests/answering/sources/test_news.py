@@ -9,6 +9,7 @@ from ffassistant.answering.ranking import BM25Ranker
 from ffassistant.answering.sources.news import news
 from ffassistant.ingest.models import NewsItem, NewsTags
 from ffassistant.ingest.store import NewsStore
+from tests.conftest import TEAM_NAMES
 from tests.helpers import CFG, with_news, with_news_dir
 
 CUTOFF = datetime(2026, 11, 15, 18, 0, tzinfo=timezone.utc)
@@ -282,9 +283,17 @@ def test_selected_items_render_newest_first(monkeypatch):
 
 
 def test_news_query_fills_placeholders():
-    query = news_module.news_query(CTX, "ARI", "team", CFG.news)
+    query = news_module.news_query(CTX, "ARI", "team", CFG.news, TEAM_NAMES)
 
     assert query.startswith("tight end role workload")
+
+
+def test_teams_expand_to_full_name_and_abbreviation():
+    query = news_module.news_query(CTX, "ARI", "opponent", CFG.news, TEAM_NAMES)
+
+    assert query.startswith("Arizona Cardinals (ARI) defense")
+    # An abbreviation with no known name is left as is.
+    assert news_module.news_query(CTX, "XYZ", "opponent", CFG.news, TEAM_NAMES).startswith("XYZ defense")
 
 
 def test_bm25_matches_stemmed_forms(monkeypatch):
@@ -374,5 +383,7 @@ def test_dense_ranker_leaves_out_items_not_embedded_yet():
 def test_dense_ranker_uses_the_dense_query_templates():
     dense = with_news(ranker="dense").news
 
-    assert news_module.news_query(CTX, "ARI", "team", dense).startswith("News about the LA tight end")
-    assert news_module.news_query(CTX, "ARI", "opponent", dense).startswith("News about the ARI defense")
+    team = news_module.news_query(CTX, "ARI", "team", dense, TEAM_NAMES)
+    opponent = news_module.news_query(CTX, "ARI", "opponent", dense, TEAM_NAMES)
+    assert team.startswith("News about the Los Angeles Rams (LA) tight end")
+    assert opponent.startswith("News about the Arizona Cardinals (ARI) defense")
