@@ -4,7 +4,15 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from ffassistant.answering.models import ResolvedContext, SourceResult
-from ffassistant.answering.ranking import BM25Ranker, DenseRanker, RankDoc, Ranker, RecencyRanker
+from ffassistant.answering.ranking import (
+    BM25Ranker,
+    DenseRanker,
+    HybridRanker,
+    Query,
+    RankDoc,
+    Ranker,
+    RecencyRanker,
+)
 from ffassistant.clients.embedding_client import get_embedder
 from ffassistant.clients.nflreadpy_client import load_teams
 from ffassistant.config import Config, NewsConfig
@@ -61,16 +69,9 @@ def _team_label(abbr: str, names: dict[str, str]) -> str:
     return f"{names[abbr]} ({abbr})" if abbr in names else abbr
 
 
-def news_query(
-    ctx: ResolvedContext, opponent: str, bucket: str, cfg: NewsConfig, names: dict[str, str]
-) -> str:
-    """Fills in the team or opponent query template for this player (the dense pair for dense);
-    {team} and {opponent} become the full name plus abbreviation, from names (team_names())."""
-    if cfg.ranker == "dense":
-        template = {"team": cfg.query_team_dense, "opponent": cfg.query_opponent_dense}[bucket]
-    else:
-        template = {"team": cfg.query_team, "opponent": cfg.query_opponent}[bucket]
-    return template.format(
+def _query(ctx: ResolvedContext, opponent: str, bucket: str, names: dict[str, str]) -> Query:
+    return Query(
+        bucket=bucket,
         player=ctx.player_name,
         team=_team_label(ctx.team, names),
         opponent=_team_label(opponent, names),
@@ -82,13 +83,33 @@ def _published(item: NewsItem) -> datetime:
 
 
 def _rank_bucket(
-    ranker: Ranker, query: str, candidates: list[NewsItem], top_k: int, max_chars: int
+    ranker: Ranker, query: Query, candidates: list[NewsItem], top_k: int, max_chars: int
 ) -> list[NewsEntry]:
     by_id = {item.doc_id: item for item in candidates}
     candidate_docs = [doc for doc in ranker.corpus if doc.doc_id in by_id]
     ranked = ranker.top_k(query, candidate_docs, top_k)
     selected = [news_entry(by_id[doc.doc_id], max_chars, score) for doc, score in ranked]
     return sorted(selected, key=lambda entry: entry.published_at, reverse=True)
+
+
+def _build_ranker(
+    spec: str | dict[str, float], corpus: list[RankDoc], store: NewsStore, news_cfg: NewsConfig
+) -> Ranker:
+    """The ranker news.ranker names, or, for a dict, a HybridRanker over the rankers it names."""
+    if isinstance(spec, dict):
+        parts = [(_build_ranker(name, corpus, store, news_cfg), weight) for name, weight in spec.items()]
+        return HybridRanker(corpus, parts, news_cfg.rrf_k)
+    match spec:
+        case "recency":
+            return RecencyRanker(corpus)
+        case "bm25":
+            return BM25Ranker(corpus, news_cfg)
+        case "dense":
+            model = news_cfg.embedding_model
+            vectors = store.vectors(model, [doc.doc_id for doc in corpus])
+            return DenseRanker(corpus, vectors, get_embedder(model, news_cfg.embedding_cache_dir), news_cfg)
+        case _:
+            raise ValueError(f"unknown news ranker: {spec!r}")
 
 
 def news(
@@ -136,17 +157,11 @@ def news(
                 )
                 for item in tagged
             ]
-            match news_cfg.ranker:
-                case "recency":
-                    ranker: Ranker = RecencyRanker(corpus)
-                case "bm25":
-                    ranker = BM25Ranker(corpus)
-                case "dense":
-                    model = news_cfg.embedding_model
-                    vectors = store.vectors(model, [doc.doc_id for doc in corpus])
-                    ranker = DenseRanker(corpus, vectors, get_embedder(model, news_cfg.embedding_cache_dir))
-                case name:
-                    raise ValueError(f"unknown news ranker: {name!r}")
+            # Built once per request (any index once) and used for both buckets.
+            ranker = _build_ranker(news_cfg.ranker, corpus, store, news_cfg)
+
+        team_query = _query(ctx, opponent, "team", names)
+        opponent_query = _query(ctx, opponent, "opponent", names)
 
         return SourceResult(
             source=source,
@@ -156,21 +171,12 @@ def news(
                 cutoff=as_of,
                 # The player's own news is always newest first, whatever news.ranker says.
                 player=_rank_bucket(
-                    RecencyRanker(corpus), "", buckets["player"], news_cfg.top_k, max_chars
+                    RecencyRanker(corpus), _query(ctx, opponent, "player", names), buckets["player"],
+                    news_cfg.top_k, max_chars,
                 ),
-                team=_rank_bucket(
-                    ranker,
-                    news_query(ctx, opponent, "team", news_cfg, names),
-                    buckets["team"],
-                    news_cfg.team_top_k,
-                    max_chars,
-                ),
+                team=_rank_bucket(ranker, team_query, buckets["team"], news_cfg.team_top_k, max_chars),
                 opponent=_rank_bucket(
-                    ranker,
-                    news_query(ctx, opponent, "opponent", news_cfg, names),
-                    buckets["opponent"],
-                    news_cfg.opponent_top_k,
-                    max_chars,
+                    ranker, opponent_query, buckets["opponent"], news_cfg.opponent_top_k, max_chars
                 ),
             ),
         )

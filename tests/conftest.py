@@ -26,5 +26,4 @@ def _no_real_season_data(monkeypatch):
     """Snap counts, team context, and team names come from nflreadpy; tests that need more patch them."""
     monkeypatch.setattr(recent_stats_module, "snap_pcts", lambda season: NO_SNAPS)
     monkeypatch.setattr(news_module, "team_names", lambda: TEAM_NAMES)
-    monkeypatch.setattr(generate_module, "team_names", lambda: TEAM_NAMES)
     monkeypatch.setattr(generate_module, "team_context", lambda ctx, opponent, cutoff: None)

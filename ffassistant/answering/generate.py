@@ -9,7 +9,7 @@ from ffassistant.answering.models import Answer, Citation, PlayerInputs
 from ffassistant.answering.player_context import player_context
 from ffassistant.answering.sources.defense import defense
 from ffassistant.answering.sources.injuries import injuries
-from ffassistant.answering.sources.news import NewsEntry, news, news_query, team_names
+from ffassistant.answering.sources.news import NewsEntry, news
 from ffassistant.answering.sources.recent_stats import recent_stats
 from ffassistant.answering.sources.schedule import news_cutoff, schedule, target_week
 from ffassistant.answering.sources.team_context import team_context
@@ -98,12 +98,16 @@ def _citations(cited_doc_ids: list[str], players: list[PlayerInputs]) -> list[Ci
     ]
 
 
-def _ranking_lines(
-    label: str, ranker: str, query: str, entries: list[NewsEntry]
-) -> list[str]:
-    lines = [f"{label} ({ranker}): {query}"]
+def _ranker_label(ranker: str | dict[str, float]) -> str:
+    if isinstance(ranker, str):
+        return ranker
+    return "hybrid: " + ", ".join(f"{name} {weight:g}" for name, weight in ranker.items())
+
+
+def _ranking_lines(label: str, ranker: str | dict[str, float], entries: list[NewsEntry]) -> list[str]:
+    lines = [f"{label} ({_ranker_label(ranker)})"]
     for entry in sorted(entries, key=lambda e: e.score, reverse=True):
-        lines.append(f"  {entry.score:.2f}  {entry.published_at[:10]}  {entry.title}")
+        lines.append(f"  {entry.score:.4f}  {entry.published_at[:10]}  {entry.title}")
     if not entries:
         lines.append("  (none selected)")
     return lines
@@ -111,7 +115,6 @@ def _ranking_lines(
 
 def _print_news_ranking(players: list[PlayerInputs], news_cfg: NewsConfig) -> None:
     print("--- News ranking ---")
-    names = team_names()
     for inputs in players:
         ctx, result = inputs.ctx, inputs.news
         print(f"## {ctx.player_name} ({ctx.team})")
@@ -119,15 +122,8 @@ def _print_news_ranking(players: list[PlayerInputs], news_cfg: NewsConfig) -> No
             print(f"news: {'not fetched' if result is None else result.status}")
             continue
         opponent = target_week(inputs.schedule, ctx.week).opponent
-        ranker = news_cfg.ranker
-        team_query = news_query(ctx, opponent, "team", news_cfg, names)
-        opponent_query = news_query(ctx, opponent, "opponent", news_cfg, names)
-        lines = _ranking_lines(
-            f"{ctx.team} team news", ranker, team_query, result.data.team
-        )
-        lines += _ranking_lines(
-            f"Opponent ({opponent}) news", ranker, opponent_query, result.data.opponent
-        )
+        lines = _ranking_lines(f"{ctx.team} team news", news_cfg.ranker, result.data.team)
+        lines += _ranking_lines(f"Opponent ({opponent}) news", news_cfg.ranker, result.data.opponent)
         print("\n".join(lines))
     print("--------------------")
     print()

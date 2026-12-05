@@ -4,10 +4,10 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = REPO_ROOT / "config.yaml"
@@ -32,6 +32,10 @@ class IngestConfig(_Section):
     feeds: dict[str, str]
 
 
+# A dict ranker fuses the named rankers with reciprocal rank fusion, each with a positive weight.
+FusedRankers = dict[Literal["bm25", "dense", "recency"], Annotated[float, Field(gt=0)]]
+
+
 class NewsConfig(_Section):
     """News retrieval knobs: caps, window, ranker, and query templates."""
 
@@ -40,13 +44,21 @@ class NewsConfig(_Section):
     opponent_top_k: int
     lookback_days: int
     max_summary_chars: int
-    ranker: str
+    ranker: str | FusedRankers  # one ranker's name, or ranker name -> weight to fuse several
+    rrf_k: Annotated[int, Field(gt=0)]  # reciprocal rank fusion constant, used when ranker is a dict
     query_team: str
     query_opponent: str
     query_team_dense: str
     query_opponent_dense: str
     embedding_model: str
     embedding_cache_dir: Path
+
+    @field_validator("ranker")
+    @classmethod
+    def _fuse_at_least_one(cls, ranker: str | dict[str, float]) -> str | dict[str, float]:
+        if isinstance(ranker, dict) and not ranker:
+            raise ValueError("list at least one ranker to fuse")
+        return ranker
 
     @field_validator("embedding_cache_dir")
     @classmethod
@@ -75,11 +87,17 @@ def _read(path: Path) -> dict[str, Any]:
     return yaml.safe_load(path.read_text(encoding="utf-8")) or {}
 
 
-def _merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+# Maps an override replaces whole instead of merging into: a fused ranker dict lists the rankers,
+# so an override naming two of them must drop the third.
+_REPLACED = {("news", "ranker")}
+
+
+def _merge(base: dict[str, Any], override: dict[str, Any], path: tuple[str, ...] = ()) -> dict[str, Any]:
     merged = dict(base)
     for key, value in override.items():
-        if isinstance(value, dict) and isinstance(merged.get(key), dict):
-            merged[key] = _merge(merged[key], value)
+        here = (*path, key)
+        if isinstance(value, dict) and isinstance(merged.get(key), dict) and here not in _REPLACED:
+            merged[key] = _merge(merged[key], value, here)
         else:
             merged[key] = value
     return merged

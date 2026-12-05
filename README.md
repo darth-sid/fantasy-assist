@@ -111,6 +111,24 @@ ranked by `news.ranker` in `config.yaml`:
 - `dense`: embedding similarity to `news.query_team_dense` / `news.query_opponent_dense`
 - `recency`: newest first
 
+Or give `ranker` a map of ranker -> weight to fuse several with reciprocal
+rank fusion (an item's score is the sum of `weight / (rrf_k + its rank)`
+across them, with `news.rrf_k` set to 60 in `config.yaml`). `evals/configs/hybrid.yaml` fuses
+all three:
+
+```yaml
+news:
+  ranker:  # leave one out to exclude it
+    bm25: 1
+    dense: 1
+    recency: 1
+```
+
+An item one ranker skips (no keyword match, no vector) still ranks through the
+others. A later override's `ranker` map replaces an earlier one whole, so
+stacking `news: {ranker: {bm25: 1, dense: 1}}` after `hybrid.yaml` fuses just
+those two.
+
 Both BM25 and dense rank each item with its tagged players' positions
 appended ("cornerback safety secondary defense"), since most news never says
 a player's position. Positions are recorded when items are tagged, so after

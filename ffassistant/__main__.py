@@ -1,4 +1,5 @@
 import argparse
+import logging
 import sys
 from pathlib import Path
 
@@ -28,6 +29,14 @@ args = parser.parse_args()
 request = args.request
 debug = args.debug
 cfg = load_config(args.config)
+if debug:
+    # Rankers log what they searched for and why they picked what they did; only our own loggers,
+    # not every library's debug output.
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    package_log = logging.getLogger("ffassistant")
+    package_log.addHandler(handler)
+    package_log.setLevel(logging.DEBUG)
 
 print(f"Request: {request}")
 print()

@@ -1,0 +1,6 @@
+# Override for the eval tools: merged over the base --config.
+news:
+  ranker:  # fuse these rankers with these weights; leave one out to exclude it
+    bm25: 1
+    dense: 1
+    recency: 1

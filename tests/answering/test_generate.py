@@ -185,47 +185,53 @@ def test_answer_runs_sources_and_returns_generated_output(monkeypatch):
     assert seen["context"] == generate_module.render_context(_validated(), [inputs], CFG)
 
 
-def test_debug_prints_news_ranking_block(monkeypatch, capsys):
+def _debug_block(monkeypatch, capsys, data: NewsData, ranker) -> list[str]:
     _stub_sources(monkeypatch, _schedule("2026-10-25T17:00:00+00:00"), [])
-
-    def entry(doc_id: str, score: float, day: int) -> NewsEntry:
-        return NewsEntry(
-            doc_id=doc_id,
-            source="espn",
-            published_at=f"2026-10-{day:02d}T15:00:00+00:00",
-            title=f"Title {doc_id}",
-            summary="",
-            url=f"https://example.com/{doc_id}",
-            score=score,
-        )
-
-    data = NewsData(
-        cutoff=NOW.isoformat(),
-        player=[],
-        team=[entry("newer-low", 1.5, 19), entry("older-high", 4.25, 15)],
-        opponent=[],
-    )
     news_result = SourceResult(source="news", status="ok", as_of=NOW.isoformat(), data=data)
     monkeypatch.setattr(generate_module, "news", lambda ctx, opponent, cutoff, cfg: news_result)
-    monkeypatch.setattr(generate_module, "news_query", lambda ctx, opp, bucket, cfg, names: f"q-{bucket}-{opp}")
     reply = StructuredResponse(parsed=GeneratedAnswer(answer="ok", cited_doc_ids=[]), usage=None)
     monkeypatch.setattr(generate_module, "get_llm_client", lambda llm: FakeClient(lambda **kw: reply))
 
-    answer(_validated(), with_news(ranker="bm25"), debug=True, now=NOW)
+    answer(_validated(), with_news(ranker=ranker), debug=True, now=NOW)
 
     out = capsys.readouterr().out
-    block = out[out.index("--- News ranking ---") : out.index("--- Answer context ---")]
-    assert block.splitlines() == [
+    return out[out.index("--- News ranking ---") : out.index("--- Answer context ---")].splitlines()
+
+
+def _entry(doc_id: str, score: float, day: int) -> NewsEntry:
+    return NewsEntry(
+        doc_id=doc_id, source="espn", published_at=f"2026-10-{day:02d}T15:00:00+00:00",
+        title=f"Title {doc_id}", summary="", url=f"https://example.com/{doc_id}", score=score,
+    )
+
+
+def test_debug_prints_news_ranking_block(monkeypatch, capsys):
+    data = NewsData(
+        cutoff=NOW.isoformat(),
+        player=[],
+        team=[_entry("newer-low", 1.5, 19), _entry("older-high", 4.25, 15)],
+        opponent=[],
+    )
+
+    assert _debug_block(monkeypatch, capsys, data, "bm25") == [
         "--- News ranking ---",
         "## CeeDee Lamb (DAL)",
-        "DAL team news (bm25): q-team-IND",
-        "  4.25  2026-10-15  Title older-high",
-        "  1.50  2026-10-19  Title newer-low",
-        "Opponent (IND) news (bm25): q-opponent-IND",
+        "DAL team news (bm25)",
+        "  4.2500  2026-10-15  Title older-high",
+        "  1.5000  2026-10-19  Title newer-low",
+        "Opponent (IND) news (bm25)",
         "  (none selected)",
         "--------------------",
         "",
     ]
+
+
+def test_debug_hybrid_block_names_the_fused_rankers_and_weights(monkeypatch, capsys):
+    data = NewsData(cutoff=NOW.isoformat(), player=[], team=[_entry("x", 0.0325, 19)], opponent=[])
+
+    block = _debug_block(monkeypatch, capsys, data, {"bm25": 1, "dense": 2, "recency": 1})
+
+    assert block[2:4] == ["DAL team news (hybrid: bm25 1, dense 2, recency 1)", "  0.0325  2026-10-19  Title x"]
 
 
 def test_debug_ranking_block_notes_unfetched_news(monkeypatch, capsys):

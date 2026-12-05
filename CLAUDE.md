@@ -106,14 +106,16 @@ its `player_id` or null, week, scoring format) and the extract call's
 `cache_write_tokens` / `cache_read_tokens`; `__main__` prints
 validation's `rejected` list; `answer(validated, debug=...)` prints a `---
 News ranking ---` block (per player, for the team and opponent buckets: the
-ranker, the filled-in query, and each selected item's score, date, and title,
-highest score first; `news: not fetched` / `news: <status>` otherwise), then
+ranker, `bm25` or `hybrid: bm25 1, dense 1, ...` for a dict, then each
+selected item's score, date, and title, highest score first; `news: not
+fetched` / `news: <status>` otherwise), then
 the rendered context it already built, before the LLM call.
 
 **Config.** Settings live in `config.yaml` at the repo root. `config.py` holds
 the typed, frozen Pydantic `Config` and `load_config(path=CONFIG_PATH,
 overrides=())`, which reads it, deep-merges each override file over it in
-order (nested sections merge, other values replace), and validates the result
+order (nested sections merge, other values replace; a `news.ranker` dict is
+replaced whole, since it lists the fused rankers), and validates the result
 (unknown or missing keys raise, naming the field).
 `Config`: `season` (2026), `default_scoring_format` (`PPR`), `news_dir`
 (`data/news`, resolved against the repo root so cwd doesn't matter under
@@ -122,8 +124,13 @@ cron), and three sections: `llm` (`LLMConfig`: `provider` `anthropic`,
 `judge_model` is used only by `evals.llm_judge`), `ingest`
 (`IngestConfig`: `feeds`, source name -> URL), and `news` (`NewsConfig`:
 `top_k` 5 (player bucket), `team_top_k` 3, `opponent_top_k` 3,
-`lookback_days` 14, `max_summary_chars` 500, `ranker` `bm25`, `recency`, or
-`dense`, the query templates `query_team` / `query_opponent` (keyword bags for
+`lookback_days` 14, `max_summary_chars` 500, `ranker` (`bm25` in
+`config.yaml`; a ranker name, `bm25`, `recency`, or `dense`, or a dict of
+ranker name (`bm25` / `dense` / `recency`) -> positive weight to fuse those
+rankers, the dict being the list of fused rankers, so leaving one out
+excludes it; empty, unknown names, and non-positive weights raise;
+`evals/configs/hybrid.yaml` fuses all three at weight 1), `rrf_k` (60, a
+positive int, the fusion constant, used only by a dict `ranker`), the query templates `query_team` / `query_opponent` (keyword bags for
 BM25) and `query_team_dense` / `query_opponent_dense` (sentences, used when
 `ranker` is `dense`), all with placeholders `{player}`, `{team}`,
 `{opponent}` (the last two filled as `Cincinnati Bengals (CIN)`); the team
@@ -141,7 +148,7 @@ functions take the whole `Config` (`extract`, `validate`, `answer`,
 `gather_inputs`, `render_context`, `news`, `poll`, `index`); plumbing outside
 the stages and small helpers take the narrowest piece
 (`get_llm_client(cfg.llm)`, the `store` functions take `news_dir`,
-`news_query(..., cfg.news)`, the debug ranking print gets `cfg.news`,
+rankers get `cfg.news` for their templates, the debug ranking print gets `cfg.news`,
 `_clean_summary` gets `max_chars`). Variants are copies via
 `model_copy(update=...)`; tests use `tests/helpers.py` (`CFG`, the real
 config, plus `with_news(**overrides)` and `with_news_dir(path)`) instead of
@@ -397,8 +404,8 @@ the `SourceResult` envelope (`source`, `status`, `as_of`, `data`, `error`).
 - `news.py` (`NewsData`: `cutoff`, `player`, `team`, `opponent`, each a
   `list[NewsEntry]`; `NewsEntry`: `doc_id`, `source`, `published_at`, `title`,
   `summary`, `url`, `score` (the ranker's score, the publish timestamp for
-  the player bucket, None for entries rebuilt from doc_ids; never rendered
-  into the context)): `news(ctx, opponent, cutoff, cfg,
+  the player bucket, the fused score for hybrid, None for entries rebuilt
+  from doc_ids; never rendered into the context)): `news(ctx, opponent, cutoff, cfg,
   fetched_before=None)`, the one source that takes extra arguments (the
   target-week opponent, the cutoff, the config, and an optional
   `fetched_before` that also drops items with `fetched_at >= fetched_before`,
@@ -415,11 +422,12 @@ the `SourceResult` envelope (`source`, `status`, `as_of`, `data`, `error`).
   The player bucket is always newest first whatever `news.ranker` says (the
   newest update about the player is what matters): `RecencyRanker(corpus)`'s
   `top_k`, capped at `news.top_k`. The team and opponent buckets are
-  ranked by `news.ranker` against their query template (`news_query(ctx,
-  opponent, bucket, cfg.news, names)`, where `names` is `team_names()`, abbreviation
-  -> full name from `load_teams`, so `{team}` / `{opponent}` become
-  `Cincinnati Bengals (CIN)` and match news that names the team either way;
-  an unknown abbreviation is left as is), capped at `news.team_top_k` /
+  ranked by `news.ranker` for a `Query` per bucket (`_query(ctx, opponent,
+  bucket, names)`: the bucket, the player, and the team and opponent as
+  labels, where `names` is `team_names()`, abbreviation -> full name from
+  `load_teams`, so they read `Cincinnati Bengals (CIN)` and match news that
+  names the team either way; an unknown abbreviation is left as is); each
+  ranker fills its own templates from it, capped at `news.team_top_k` /
   `news.opponent_top_k`,
   then rendered newest first. Summaries
   have RotoWire's trailing `Visit RotoWire.com for more analysis on this
@@ -428,25 +436,52 @@ the `SourceResult` envelope (`source`, `status`, `as_of`, `data`, `error`).
   files); `as_of` is the cutoff. Out of scope: the RotoWire id crosswalk.
 
 `answering/ranking/` is a package, one module per ranker. `base.py` holds what
-they share: `RankDoc` (`doc_id`, `text`, `published_at`), the `Ranker` ABC
-(constructed once over a corpus, any index built in `__init__`). A ranker
+they share: `RankDoc` (`doc_id`, `text`, `published_at`), `Query` (`bucket`,
+`player`, `team`, `opponent`: what a query is built from, not its text;
+`fill(template)`), and the `Ranker` ABC (a `name`; constructed once over a
+corpus, any index built in `__init__`; a ranker that queries reads its own
+templates from `NewsConfig` when built). A ranker
 only implements `score(query, candidates) -> list[(RankDoc, score)]`, in any
 order, leaving out candidates it won't rank (scoring is per query, not per
 item, so BM25 scores the corpus once and dense embeds the query once). The
 base's `top_k(query, candidates, k)` orders them (highest score first, ties
 to the newer document) and keeps the first k, or all of them when `k < 0`;
 there's no separate `rank`. `news` uses `top_k` to cap all three buckets.
-The package exports `RankDoc`, `Ranker`, and the rankers. `news()` builds the
-ranker `news.ranker` names with a `match` (an unknown name is a news
-`error`). `news` builds one ranker per call and uses it for both the team and the
-opponent query, so the index is never rebuilt between queries.
+`best_first(scored, k)` is that ordering on its own, for a ranker that
+overrides `top_k`. Rankers log their own debug detail to the `ffassistant`
+logger (DEBUG; `python -m ffassistant --debug` sends it to stdout, without
+other libraries' debug output): BM25 and dense log the query text they
+filled (`bm25 team query: ...`), and hybrid logs each kept item's part ranks.
+Nothing about debugging travels in the news result. The package exports `Query`, `RankDoc`, `Ranker`, and the
+rankers. `news()` has one path for every ranker: `_build_ranker(news.ranker,
+...)` builds it once per request (an unknown name is a news `error`), and
+both buckets call its `top_k` with their `Query`, so no index is rebuilt
+between queries. For a dict it builds each named ranker (only those, so
+leaving out `dense` never loads the embedding model) and wraps them in a
+`HybridRanker` with their weights and `news.rrf_k`; nothing else in
+`news()` knows it's a hybrid.
+`hybrid.py` `HybridRanker(corpus, parts, rrf_k)`, parts a list of
+`(ranker, weight)`: reciprocal rank fusion, `score(d) = sum over parts of
+weight / (rrf_k + rank(d))`, rank 1-based among the candidates that part
+scored; every part gets the same `Query` and fills its own templates. Ranks, not raw scores,
+so BM25's unbounded scores, cosine similarities, and timestamps never share
+a scale. A candidate a component leaves out (BM25 score 0, dense with no
+vector) gets nothing from it, no penalty, and can still rank through the
+others; one no part scores is left out. `ranks(query, candidates)` gives each
+part's rank, from each part's `top_k`; rank positions are hybrid-only, not on
+the base `Ranker`. Its `top_k` ranks each part once, fuses, orders with
+`best_first` (ties to the newer document), and logs each kept item's line,
+`hybrid team 0.0479 [doc_id] <text> (bm25 #4 · dense #1 · recency #3)`, `-`
+where a part left it out.
 `recency.py` `RecencyRanker`: score = publish timestamp, query and corpus
-ignored. `dense.py` `DenseRanker(corpus, vectors, embedder)`: cosine
+ignored. `dense.py` `DenseRanker(corpus, vectors, embedder, cfg)` (the
+`query_*_dense` sentence templates): cosine
 similarity between the embedded query and each candidate's stored vector,
 in numpy; candidates without a vector are left out, and there's no zero
 cutoff, so buckets fill to their cap. `news()` reads the window corpus's
 vectors from the store for `news.embedding_model` and loads the embedder
-(`clients/embedding_client.get_embedder`) only on the `dense` branch. `bm25.py` `BM25Ranker` (`bm25s`, default lucene BM25, its English
+(`clients/embedding_client.get_embedder`) only on the `dense` branch. `bm25.py` `BM25Ranker(corpus, cfg)` (the `query_team` / `query_opponent`
+keyword templates; `bm25s`, default lucene BM25, its English
 stopwords, the PyStemmer English stemmer on both documents and queries): the
 index is built over the whole corpus, i.e. every tagged item in the lookback
 window across all teams, so term weights come from a larger sample than one
@@ -541,7 +576,8 @@ Working mode: **Build** — the user designs, Claude implements to spec.
 in `tests/evals/helpers.py`). The tools comparing configs take a base
 `--config` (default: the repo `config.yaml`) plus `-a A.yaml -b B.yaml`
 override files merged over it. Override files live in `evals/configs/`
-(`bm25.yaml`, `recency.yaml`, `dense.yaml`, each just `news: {ranker: ...}`);
+(`bm25.yaml`, `recency.yaml`, `dense.yaml`, each just `news: {ranker: ...}`,
+and `hybrid.yaml`, `news: {ranker: {bm25: 1, dense: 1, recency: 1}}`);
 generated files go in gitignored `evals/runs/`. `evals/scoring.yaml` is the
 LLM-label scoring file (below).
 
@@ -1329,3 +1365,33 @@ The **body is authoritative** (current state); the log is provenance.
   receiving, rushing) for every player, since a QB's injury matters to an RB
   too, and the per-position words only repeated what the templates already
   said.
+- 2026-12-02 — A hybrid ranker fuses BM25, dense, and recency for the team
+  and opponent buckets, since the evals showed each strong somewhere
+  different (dense on teammate news, game context, and low noise; BM25 on
+  opposing-defense news; recency on freshness).
+- 2026-12-02 — Fusion is reciprocal rank fusion (ranks, not scores, so no
+  scale matching); a candidate a ranker leaves out gets nothing from it, no
+  penalty.
+- 2026-12-02 — `news.ranker` is either one ranker's name or a dict of ranker
+  name -> weight; a dict fuses those rankers (the dict is the list: leave
+  one out to exclude it, and only listed rankers are built). `news.rrf_k`
+  (60) is a regular setting. Weights start equal; tuning comes from the
+  eval. Chosen over a separate `hybrid` section, which needed an optional
+  section, a presence check, and a merge special case for its weights.
+- 2026-12-02 — The player bucket stays recency-only under hybrid, as under
+  every ranker.
+- 2026-12-02 — Hybrid has no code path of its own: a query is a `Query`
+  struct (bucket, player, team and opponent labels), each ranker fills its
+  own templates from `NewsConfig` (BM25 the keyword pair, dense the sentence
+  pair), and `HybridRanker` is composed from a list of `(ranker, weight)`
+  and built once per request like any other. Replaces `news_query` and its
+  template `kind`.
+- 2026-12-02 — Rankers log their own debug detail (the query text they
+  filled; hybrid's per-part ranks for what it kept) to the `ffassistant`
+  logger, which `--debug` sends to stdout, instead of threading queries and
+  ranks back through the news result. Rank positions stay hybrid-only
+  (`HybridRanker.ranks`), not on the base `Ranker`.
+- 2026-12-02 — Override files replace a `news.ranker` dict whole instead of
+  merging into it (every other section still merges), so a stacked override
+  can fuse a subset. `evals/configs/hybrid.yaml` holds the equal-weight
+  three-ranker dict; `config.yaml` stays on `bm25`.

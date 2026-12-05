@@ -19,7 +19,10 @@ news:
   opponent_top_k: 3
   lookback_days: 14
   max_summary_chars: 500
-  ranker: bm25  # "recency", "bm25", or "dense"; team and opponent buckets only
+  # "recency", "bm25", or "dense"; or a map of ranker -> weight to fuse several with reciprocal
+  # rank fusion, e.g. {bm25: 1, dense: 1, recency: 1}. Team and opponent buckets only.
+  ranker: bm25
+  rrf_k: 60  # fusion constant; larger flattens the difference between top ranks
   # Placeholders: {player}, {team}, {opponent}
   # ({team} / {opponent} fill in as the full name plus abbreviation, e.g. Cincinnati Bengals (CIN))
   # BM25 templates use the news's own words: RotoWire reports practice participation and status

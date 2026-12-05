@@ -1,3 +1,4 @@
+import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -283,18 +284,29 @@ def test_selected_items_render_newest_first(monkeypatch):
     assert result.data.team[1].score > result.data.team[0].score
 
 
-def test_news_query_fills_placeholders():
-    query = news_module.news_query(CTX, "ARI", "team", CFG.news, TEAM_NAMES)
-
-    assert query.startswith("quarterback passing receiver")
+def _logged(caplog) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.name.startswith("ffassistant")]
 
 
-def test_teams_expand_to_full_name_and_abbreviation():
-    query = news_module.news_query(CTX, "ARI", "opponent", CFG.news, TEAM_NAMES)
+def test_bm25_logs_the_query_it_filled_from_its_templates(caplog):
+    caplog.set_level(logging.DEBUG, logger="ffassistant")
 
-    assert query.startswith("Arizona Cardinals (ARI) defense")
+    _run([_item("t", title="injury"), _item("o", title="injury")], [_tags("t", teams=["LA"]), _tags("o", teams=["ARI"])],
+         ranker="bm25")
+
+    logged = _logged(caplog)
+    assert any(m.startswith("bm25 team query: quarterback passing receiver") for m in logged)
+    assert any(m.startswith("bm25 opponent query: Arizona Cardinals (ARI) defense") for m in logged)
+
+
+def test_query_teams_expand_to_full_name_and_abbreviation():
+    query = news_module._query(CTX, "ARI", "opponent", TEAM_NAMES)
+
+    assert (query.bucket, query.player, query.team, query.opponent) == (
+        "opponent", "Terrance Ferguson", "Los Angeles Rams (LA)", "Arizona Cardinals (ARI)"
+    )
     # An abbreviation with no known name is left as is.
-    assert news_module.news_query(CTX, "XYZ", "opponent", CFG.news, TEAM_NAMES).startswith("XYZ defense")
+    assert news_module._query(CTX, "XYZ", "opponent", TEAM_NAMES).opponent == "XYZ"
 
 
 def test_bm25_matches_stemmed_forms(monkeypatch):
@@ -309,9 +321,9 @@ def test_bm25_index_is_built_once_per_call(monkeypatch):
     built = []
 
     class CountingBM25(BM25Ranker):
-        def __init__(self, corpus):
+        def __init__(self, corpus, cfg):
             built.append(corpus)
-            super().__init__(corpus)
+            super().__init__(corpus, cfg)
 
     monkeypatch.setattr(news_module, "BM25Ranker", CountingBM25)
     items = [_item("t", title="Rams cornerback injury"), _item("o", title="Cardinals injury")]
@@ -381,13 +393,15 @@ def test_dense_ranker_leaves_out_items_not_embedded_yet():
     assert result.status == "ok" and result.data.team == []
 
 
-def test_dense_ranker_uses_the_dense_query_templates():
-    dense = with_news(ranker="dense").news
+def test_dense_ranker_uses_the_dense_query_templates(caplog):
+    caplog.set_level(logging.DEBUG, logger="ffassistant")
+    _embedded([_item("t"), _item("o")], [_tags("t", teams=["LA"]), _tags("o", teams=["ARI"])])
 
-    team = news_module.news_query(CTX, "ARI", "team", dense, TEAM_NAMES)
-    opponent = news_module.news_query(CTX, "ARI", "opponent", dense, TEAM_NAMES)
-    assert "a Los Angeles Rams (LA) offensive player who affects Terrance Ferguson:" in team
-    assert "Arizona Cardinals (ARI) defensive player" in opponent
+    news(CTX, "ARI", CUTOFF, with_news(with_news_dir(_NEWS_DIR), ranker="dense"))
+
+    logged = " | ".join(_logged(caplog))
+    assert "dense team query: Injury, practice, or role update for a Los Angeles Rams (LA) offensive player" in logged
+    assert "dense opponent query: Injury or availability update for a Arizona Cardinals (ARI) defensive" in logged
 
 
 def _defender_and_receiver():
@@ -410,3 +424,74 @@ def test_bm25_ranks_on_the_tagged_players_positions():
 
     # Same wording; only the cornerback's position terms match, so it beats the newer receiver item.
     assert [e.doc_id for e in result.data.opponent] == ["cb"]
+
+
+def test_hybrid_logs_each_parts_query_and_each_picks_part_ranks(caplog):
+    caplog.set_level(logging.DEBUG, logger="ffassistant")
+    _embedded([_item("t", title="Rams injury")], [_tags("t", teams=["LA"])])
+
+    news(CTX, "ARI", CUTOFF, _hybrid({"bm25": 1, "dense": 1, "recency": 1}))
+
+    logged = _logged(caplog)
+    team = [m for m in logged if " team " in f" {m} "]
+    assert sum(m.startswith("bm25 team query:") for m in team) == 1  # each part ranks once
+    assert sum(m.startswith("dense team query:") for m in team) == 1
+    assert any(m.startswith("hybrid team ") and m.endswith("(bm25 #1 · dense #1 · recency #1)") for m in team)
+
+
+def _hybrid(weights, **overrides):
+    return with_news(with_news_dir(_NEWS_DIR), ranker=weights, **overrides)
+
+
+def _counting(monkeypatch, cls_name):
+    built = []
+    original = getattr(news_module, cls_name)
+
+    class Counting(original):
+        def __init__(self, *args, **kwargs):
+            built.append(cls_name)
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr(news_module, cls_name, Counting)
+    return built
+
+
+def test_hybrid_builds_each_named_ranker_once_and_fuses_only_those(monkeypatch):
+    items = [_item("cb", title="Rams cornerback injury"), _item("opp", title="Cardinals cornerback injury")]
+    tags = [_tags("cb", teams=["LA"]), _tags("opp", teams=["ARI"])]
+    _embedded(items, tags)
+    bm25_built = _counting(monkeypatch, "BM25Ranker")
+    recency_built = _counting(monkeypatch, "RecencyRanker")
+
+    result = news(CTX, "ARI", CUTOFF, _hybrid({"bm25": 1, "dense": 1}, query_team="cornerback injury"))
+
+    assert len(bm25_built) == 1  # one index for both buckets
+    assert len(recency_built) == 1  # the player bucket's only; recency isn't fused
+    # Each pick ranked first by both parts: 1/61 + 1/61.
+    assert result.data.team[0].score == result.data.opponent[0].score == pytest.approx(2 / 61)
+
+
+def test_hybrid_without_dense_never_loads_the_embedding_model(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG, logger="ffassistant")
+    def _no_model(model, cache_dir):
+        raise AssertionError("embedding model loaded")
+
+    monkeypatch.setattr(news_module, "get_embedder", _no_model)
+
+    weights = {"bm25": 1, "recency": 1}
+    item = _item("t", title="Rams unveil throwback uniforms")
+    result = _run([item], [_tags("t", teams=["LA"])], ranker=weights)
+
+    # No query word matches, so BM25 leaves it out and it ranks through recency alone.
+    assert result.status == "ok" and [e.doc_id for e in result.data.team] == ["t"]
+    assert any(m.startswith("hybrid team ") and m.endswith("(bm25 - · recency #1)") for m in _logged(caplog))
+
+
+def test_hybrid_leaves_the_player_bucket_newest_first():
+    items = [_item("old", published=CUTOFF - timedelta(days=3)), _item("new", published=CUTOFF - timedelta(days=1))]
+    tags = [_tags(i.doc_id, player_ids=["00-1"]) for i in items]
+    _embedded(items, tags)
+
+    result = news(CTX, "ARI", CUTOFF, _hybrid({"bm25": 1, "dense": 1}))
+
+    assert [e.doc_id for e in result.data.player] == ["new", "old"]
