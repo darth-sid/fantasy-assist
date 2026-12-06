@@ -21,7 +21,10 @@ news:
   max_summary_chars: 500
   # "recency", "bm25", or "dense"; or a map of ranker -> weight to fuse several with reciprocal
   # rank fusion, e.g. {bm25: 1, dense: 1, recency: 1}. Team and opponent buckets only.
-  ranker: bm25
+  ranker:
+    bm25: 1
+    dense: 1
+    recency: 1
   rrf_k: 60  # fusion constant; larger flattens the difference between top ranks
   # Placeholders: {player}, {team}, {opponent}
   # ({team} / {opponent} fill in as the full name plus abbreviation, e.g. Cincinnati Bengals (CIN))
