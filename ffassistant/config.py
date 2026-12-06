@@ -103,9 +103,10 @@ def _merge(base: dict[str, Any], override: dict[str, Any], path: tuple[str, ...]
     return merged
 
 
-def load_config(path: Path = CONFIG_PATH, overrides: Sequence[Path] = ()) -> Config:
-    """Reads a config, deep-merges each override file over it in order, and validates the result."""
+def load_config(path: Path = CONFIG_PATH, overrides: Sequence[Path | dict[str, Any]] = ()) -> Config:
+    """Reads a config, deep-merges each override (a file, or the same shape inline) over it in order,
+    and validates the result."""
     data = _read(path)
     for override in overrides:
-        data = _merge(data, _read(override))
+        data = _merge(data, _read(override) if isinstance(override, Path) else override)
     return Config.model_validate(data)
