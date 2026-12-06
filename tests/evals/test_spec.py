@@ -39,3 +39,12 @@ def test_inline_overrides_merge_like_files():
 def test_bad_specs_raise(tmp_path, text, problem):
     with pytest.raises(ValidationError, match=problem):
         _spec(tmp_path, text)
+
+
+def test_the_example_specs_load_and_their_configs_validate():
+    from ffassistant.config import REPO_ROOT
+
+    for path in (REPO_ROOT / "evals" / "specs").glob("*.yaml"):
+        spec = load_spec(path)
+        for overrides in spec.overrides().values():
+            load_config(overrides=[overrides])

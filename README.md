@@ -138,58 +138,78 @@ Rerun a question with `--debug` to see what each ranker picks.
 
 ## Comparing configs
 
-Config variants are small override files in `evals/configs/` (e.g.
-`bm25.yaml` is just `news: {ranker: bm25}`) merged over `config.yaml`. Every
-eval samples players for a week, freezes their news at that moment, and
-compares the two configs' retrieved news. Output goes to `evals/runs/`
-(gitignored); every command can be rerun to resume.
+An eval is a stored spec in `evals/specs/<name>.yaml`: the week, how many
+players to draw, and the configs to compare, each an override file or the
+same overrides inline, merged over `config.yaml`. The first config is the
+baseline.
+
+```yaml
+week: 13
+n: 30          # players, weighted toward productive ones (seed: 0, min_ppg: 5.0)
+recheck: 5     # labeled samples re-labeled to check the judge's consistency; 0 skips it
+configs:
+  bm25: evals/configs/bm25.yaml                          # baseline
+  dense: evals/configs/dense.yaml
+  hybrid-no-recency: {news: {ranker: {bm25: 1, dense: 1}}}
+```
+
+The players' news is frozen at the moment they're drawn, and the run lives in
+`evals/runs/<name>/` (gitignored); every command can be rerun to resume.
+`evals/specs/rankers.yaml` compares the rankers.
 
 ### LLM-judged (recommended)
 
 ```bash
-make eval WEEK=12 A=bm25 B=dense       # samples, labels, report, judge reliability
-make report WEEK=12 SCORING=my.yaml    # rescore the same labels, no LLM calls
-make agreement WEEK=12                 # you label items blind, compared with the judge
-make approval WEEK=12                  # you review whole decisions
+make eval SPEC=rankers                 # draw players once, label, report, recheck
+make report SPEC=rankers               # rescore the same labels, no LLM calls
+make report SPEC=rankers FULL=1        # every pair of configs, not just each vs the baseline
+make report SPEC=rankers SCORING=my.yaml
+make agreement SPEC=rankers            # you label items blind, compared with the judge
+make approval SPEC=rankers             # you review whole decisions
 ```
 
-Optional: `N=30` players, `SEED=0`, `RECHECK=5` pairs re-labeled to check the
-judge's consistency (`0` skips it), `SYNC=1` for concurrent calls instead of a
-Message Batch (batches are half price but can take minutes), `CHECK_N=20`
-reviews for the hand checks.
+Optional: `SYNC=1` for concurrent calls instead of a Message Batch (batches
+are half price but can take minutes), `CHECK_N=20` reviews for the hand
+checks.
 
-The judge labels each retrieved item (`player_role`, `own_offense`,
+For each player, the judge labels every item any config retrieved, in one call
+however many configs there are (`player_role`, `own_offense`,
 `opponent_defense`, `game_context`, `unrelated`, and which items repeat the
-same story), and `evals/scoring.yaml` turns labels into each config's score:
+same story). `evals/scoring.yaml` turns labels into each config's score:
 category weights, a recency half-life, a penalty for each item repeating a
-story already in its own list, and a tie margin. The report shows win
-counts, A's win rate with a 95% interval and sign-test p-value, mean scores,
-and how many items of each category each config retrieved.
+story already in its own list, and a tie margin. The report compares each
+config with the baseline (wins, losses, ties, the win rate with a 95%
+interval and sign-test p-value), shows each config's score distribution
+(mean, median, middle half, range), and how many items of each category each
+config retrieved. Changing a spec's configs means a new spec name; a run
+refuses to resume with different configs.
 
 The hand checks narrow down a wrong outcome:
 
 - `agreement` shows one item at a time the way the judge saw it; press `1`-`5`
   for its category. Low agreement means the judge's rubric needs work.
-- `approval` shows one player's two lists with every label, each item's value
-  before and after recency decay, each list's `raw_score` /
-  `recency_adjusted` total and `redundant` count, and the decision; press
-  `y` / `n`. High agreement
-  with low approval means `scoring.yaml` needs tuning.
+- `approval` shows one player's lists in random order (LIST 1, LIST 2, ...)
+  with every label, each item's value before and after recency decay, each
+  list's `raw_score` / `recency_adjusted` total and `redundant` count, and the
+  best list; press `y` / `n`. High agreement with low approval means
+  `scoring.yaml` needs tuning.
 
 The same steps without make:
 
 ```bash
-python -m evals.generate --week 12 -n 30 --seed 0 -o evals/runs/w12.jsonl
-python -m evals.llm_judge evals/runs/w12.jsonl -a evals/configs/bm25.yaml -b evals/configs/dense.yaml -o evals/runs/w12-run [--sync] [--recheck 5]
-python -m evals.llm_judge.report evals/runs/w12-run [--scoring my.yaml]
-python -m evals.llm_judge.agreement evals/runs/w12-run -n 20
-python -m evals.llm_judge.approval evals/runs/w12-run -n 20 [--scoring my.yaml]
+python -m evals.llm_judge evals/specs/rankers.yaml [--sync]
+python -m evals.llm_judge.report evals/runs/rankers [--scoring my.yaml] [--full]
+python -m evals.llm_judge.agreement evals/runs/rankers -n 20
+python -m evals.llm_judge.approval evals/runs/rankers -n 20 [--scoring my.yaml]
 ```
 
 ### By hand
 
+Two configs, blind:
+
 ```bash
-python -m evals.compare evals/runs/w12.jsonl -a evals/configs/bm25.yaml -b evals/configs/recency.yaml -o evals/runs/w12-hand
+python -m evals.generate --week 13 -n 30 --seed 0 -o evals/runs/w13.jsonl
+python -m evals.compare evals/runs/w13.jsonl -a evals/configs/bm25.yaml -b evals/configs/recency.yaml -o evals/runs/w13-hand
 ```
 
 For each player you see two lists, FIRST and SECOND, in random order (items in

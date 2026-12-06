@@ -573,90 +573,106 @@ Working mode: **Build** — the user designs, Claude implements to spec.
 `evals/` is a top-level package beside `ffassistant/` for offline evaluation
 (`python -m evals.<tool>`). It may import anything in `ffassistant`;
 `ffassistant` never imports `evals`. Tests are in `tests/evals/` (shared fakes
-in `tests/evals/helpers.py`). The tools comparing configs take a base
-`--config` (default: the repo `config.yaml`) plus `-a A.yaml -b B.yaml`
-override files merged over it. Override files live in `evals/configs/`
-(`bm25.yaml`, `recency.yaml`, `dense.yaml`, each just `news: {ranker: ...}`,
-and `hybrid.yaml`, `news: {ranker: {bm25: 1, dense: 1, recency: 1}}`);
-generated files go in gitignored `evals/runs/`. `evals/scoring.yaml` is the
-LLM-label scoring file (below).
+in `tests/evals/helpers.py`). Generated files go in gitignored `evals/runs/`.
+`evals/scoring.yaml` is the LLM-label scoring file (below).
 
-**Records** (`evals/models.py`) store only what isn't derivable. Outcomes are
-`a` / `b` / `tie` (`Outcome`). A pair is shown FIRST then SECOND, with which
-config goes first random and not stored.
+**Specs** (`evals/spec.py`): an LLM eval is a stored spec,
+`evals/specs/<name>.yaml`, loaded by `load_spec(path) -> EvalSpec`: `week`,
+`n` (30), `seed` (0), `min_ppg` (5.0), `recheck` (5; labeled samples
+re-labeled for judge reliability, 0 skips it), and `configs`, name ->
+overrides merged over the base config, each an override file (a path from the
+repo root, e.g. `evals/configs/dense.yaml`) or the same overrides inline;
+spec order is kept and the first is the baseline; at least two; unknown keys
+raise. `spec.overrides()` reads the files, giving name -> override data.
+`load_config` takes inline override dicts as well as files. Override files
+live in `evals/configs/` (`bm25.yaml`, `recency.yaml`, `dense.yaml`, each
+just `news: {ranker: ...}`, and `hybrid.yaml`, `news: {ranker: {bm25: 1,
+dense: 1, recency: 1}}`). `evals/specs/rankers.yaml` compares the rankers.
+
+**Records** (`evals/models.py`) store only what isn't derivable.
 - `EvalSample`: `season`, `week`, `as_of` (generation time, ISO 8601 UTC),
-  `gsis_id` (unique within a samples file, so it keys every judgment),
+  `gsis_id` (unique within a samples file, so it keys every record),
   `full_name`, `position`.
-- `RunMeta`: `samples` (the samples file path), `a_config`, `b_config` (the
-  override paths), `judge_model` and `rubric_version` (both None for human
-  runs; `rubric_version` is `judge.RUBRIC_VERSION`, a hash of the rubric text
-  and the category list, so resuming a run under another rubric is refused).
-  Stored once per run directory, not on each judgment.
-- `Judgment`: `gsis_id`, `cutoff`, `a`, `b` (each side's doc_ids, one flat
-  list in retrieved order), `winner`. Identical sides are recorded as a tie
-  without being judged; `judgment.identical` (`a == b`) derives it.
+- `RunMeta`: `samples` (the samples file path), `configs` (name -> the
+  override data merged over the base, in order; the first is the
+  baseline), `judge_model` and `rubric_version` (both None for human runs;
+  `rubric_version` is `judge.RUBRIC_VERSION`, a hash of the rubric text and
+  the category list). Stored once per run directory, so resuming with other
+  configs (including an edited override file), samples, judge model, or
+  rubric is refused.
+- `Judgment` (human `compare` only): `gsis_id`, `cutoff`, `a`, `b` (each
+  side's doc_ids, one flat list in retrieved order), `winner` (`a` / `b` /
+  `tie`, `Outcome`). Identical sides are recorded as a tie without being
+  judged; `judgment.identical` (`a == b`) derives it.
 - `Category`: `player_role`, `own_offense`, `opponent_defense`,
   `game_context`, `unrelated` (priority order; `CATEGORIES` lists them).
-- `PairLabels`: the LLM's record per sample: `gsis_id`, `cutoff`, `a`, `b`
-  (doc_ids in retrieved order), `shown_order` (doc_ids in the order the judge
-  saw them), `items` (`ItemLabel`: `doc_id`, `published_at` (copied from
-  the item at labeling time, never shown to the judge, so scoring needs no
-  news store), `category`, `same_as_doc_id`, `reason`). Labels, not winners: a winner is always computed from labels
-  plus a scoring file. Identical pairs have empty `shown_order` and `items`.
+- `SampleLabels`: the LLM's record per sample: `gsis_id`, `cutoff`, `lists`
+  (config name -> doc_ids in retrieved order), `shown_order` (doc_ids in the
+  order the judge saw them), `items` (`ItemLabel`: `doc_id`, `published_at`
+  (copied from the item at labeling time, never shown to the judge, so
+  scoring needs no news store), `category`, `same_as_doc_id`, `reason`), one
+  per item in the union of every list. Labels, not winners: scores are
+  always computed from labels plus a scoring file. `identical` = every list
+  the same; such samples have empty `shown_order` and `items`.
 - `ItemAgreement`: `gsis_id`, `doc_id`, `human` (your category for that
   item; the judge's is read from the labels when the summary is printed).
 - `ApprovalJudgment`: `gsis_id`, `approved` (whether the judge's labels and
   the scores they give were acceptable for that player).
 
 **Storage** (`evals/run_store.py`) owns every eval file path; nothing else
-names a file. `load_samples(path)` / `write_samples(path, samples)` for
-samples files. `RunStore` is one run directory (the tools' `-o`):
-`RunStore.create(run_dir, meta)` starts a run, writing `meta.json`, or
-resumes one, refusing if its `RunMeta` differs (other configs, samples, or
-judge model); `RunStore.open(run_dir)` opens an existing run. Then
-`store.meta`, `store.samples()` (the samples file `meta.json` points at),
+names a file. `spec_run_dir(spec_path)` is `evals/runs/<spec name>`, and
+`samples_path(run_dir)` its `samples.jsonl` (drawn once and kept, so the run
+judges the same frozen players however often it's resumed).
+`load_samples(path)` / `write_samples(path, samples)` for samples files.
+`RunStore` is one run directory: `RunStore.create(run_dir, meta)` starts a
+run, writing `meta.json`, or resumes one, refusing if its `RunMeta` differs;
+`RunStore.open(run_dir)` opens an existing run. Then `store.meta`,
+`store.samples()` (the samples file `meta.json` points at),
 `store.judgments()` / `store.append_judgments(records)` (human runs,
 `judgments.jsonl`, appended and flushed per record), `store.labels()` /
-`store.append_labels(records)` (LLM runs, `labels.jsonl`), `store.agreements()` /
-`store.append_agreements(records)` (`agreement.jsonl`), `store.approvals()` /
-`store.append_approvals(records)` (`approval.jsonl`), and
-`store.batch_file` (where a provider batch records its id while in flight).
+`store.append_labels(records)` (LLM runs, `labels.jsonl`),
+`store.agreements()` / `store.append_agreements(records)`
+(`agreement.jsonl`), `store.approvals()` / `store.append_approvals(records)`
+(`approval.jsonl`), and `store.batch_file` (where a provider batch records
+its id while in flight).
 
 **Module layering** (no tool imports another tool): `models`, `stats` (also
-`win_rate_line`), `run_store` (models only), `cli` (`add_config_args`,
-`load_configs` for `--config` + `-a` / `-b`), `tui` (no `evals`
-imports), `pairs` (models, `tui` for `Prompt`, and `ffassistant`), then the tools `generate`, `compare`,
-and the `llm_judge` package (`scoring` (models only), `report` (scoring,
-run_store), `judge` (report, scoring, pairs), `review`, and
-its two checks `agreement` and `approval` (scoring, report, review; neither
-imports `judge`)).
+`win_rate_line`), `run_store` (models only), `spec`, `cli` (`compare`'s `-a`
+/ `-b`), `tui` (no `evals` imports), `pairs` (models, `tui` for `Prompt`, and
+`ffassistant`), then the tools `generate` (also `draw_samples`, which the
+LLM judge uses), `compare`, and the `llm_judge` package (`scoring` (models
+only), `report` (scoring, run_store), `judge` (report, scoring, pairs, spec,
+generate), `review`, and its two checks `agreement` and `approval` (scoring,
+report, review; neither imports `judge`)).
 
 `evals/pairs.py` is what every judging tool shares, so a human and the LLM see
-the same text. **Eval never sees news buckets**: a side is one flat list of
+the same text. **Eval never sees news buckets**: a list is one flat list of
 `NewsEntry`s, the player, team, and opponent buckets concatenated in retrieved
 order without headings, since bucketing is a retrieval design choice.
-`retrieve_pair(sample, cfg_a, cfg_b) -> Pair | None` builds the player's
-context and schedule, cutoff = `news_cutoff(schedule, week, as_of)`, and runs
-`news(..., fetched_before=as_of)` under both configs, so every session judges
-exactly the same items; None, with a printed reason, on a bye, no schedule, or
-a news error (the sample is skipped, and a rerun retries it). `Pair`: `sample`,
-`team`, `opponent`, `cutoff`, `a`, `b` (the flat lists), `roster_lines` (the
-answer's roster context for that player and cutoff, `render_team_context`, or
-a failed-to-load line; built by both `retrieve_pair` and `rebuild_pair`), and
-`identical` (same doc_ids in the same order). `doc_ids(entries)`; `rebuild_pair(sample, a,
-b, cfg)` rebuilds a pair from recorded doc_ids via the news store and
-`news.news_entry`, recomputing team / opponent / cutoff from the schedule
-(None, with a reason, if an item is gone); `render_pair(pair, first)` is the
-header line (player, team, position, week, opponent, cutoff), then the items
-both lists share, shown once under IN BOTH LISTS (newest first, so the block
-is the same whichever config goes first), then only FIRST's unique items and
-only SECOND's (no config names). compare and the approval check show this.
-`render_items(pair, entries)` is the LLM judge's view: the header (no
-cutoff), the `roster_lines`, and the items numbered, without publish dates or
-sides; the agreement check shows one item this way, so you see it as the
-judge did. `winner(choice,
-first)` maps first / second / tie back to a / b / tie; `check_seasons` (a
-sample season that differs from a config's raises).
+`retrieve(sample, cfgs) -> Retrieval | None` (cfgs: name -> `Config`) builds
+the player's context and schedule, cutoff = `news_cutoff(schedule, week,
+as_of)`, and runs `news(..., fetched_before=as_of)` under every config, so
+every session judges exactly the same items; None, with a printed reason, on a
+bye, no schedule, or a news error (the sample is skipped, and a rerun retries
+it). `Retrieval`: `sample`, `team`, `opponent`, `cutoff`, `lists` (name ->
+flat list), `roster_lines` (the answer's roster context for that player and
+cutoff, `render_team_context`, or a failed-to-load line), `identical` (every
+list the same doc_ids in the same order), and `union()` (every list's items,
+each once). `doc_ids(entries)`; `rebuild(sample, lists, cfg)` rebuilds a
+retrieval from recorded doc_ids via the news store and `news.news_entry`,
+recomputing team / opponent / cutoff from the schedule (None, with a reason,
+if an item is gone). `render_lists(retrieval, order, labels)` is the header
+line (player, team, position, week, opponent, cutoff), then the items every
+list has, shown once under IN BOTH LISTS / IN EVERY LIST (newest first, so
+the block is the same whatever the order), then each list's other items
+under its label (no config names); `render_pair(retrieval, first)` is that
+for configs `a` and `b` as FIRST and SECOND (`compare`), and approval shows
+every list as LIST 1..N. `render_items(retrieval, entries)` is the LLM
+judge's view: the header (no cutoff), the `roster_lines`, and the items
+numbered, without publish dates or list markers; the agreement check shows
+one item this way, so you see it as the judge did. `winner(choice, first)`
+maps first / second / tie back to a / b / tie; `check_seasons` (a sample
+season that differs from a config's raises).
 
 `evals/tui.py` knows nothing about judging: `ask(title, body, prompt,
 read_key)` prints a titled block and returns the answer the first mapped key
@@ -667,132 +683,143 @@ what; `read_key` reads one key in cbreak mode, arrows as `left` / `right` /
 for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
 `approval.APPROVE` (`y` / `n` / `q`).
 
-- `Makefile` (repo root): `make eval WEEK=W [A=bm25] [B=recency] [N=30]
-  [SEED=0] [RECHECK=5] [SYNC=1]` runs `evals.generate` once into
-  `evals/runs/w<W>-n<N>-seed<SEED>.jsonl` (a file target, so samples pinned
-  to their `as_of` are reused), then `evals.llm_judge` with `-a / -b
-  evals/configs/<A|B>.yaml`, `-o evals/runs/w<W>-n<N>-seed<SEED>-<A>-vs-<B>`,
-  and `--recheck`. `make report [SCORING=path]`, `make agreement` and
-  `make approval` (`CHECK_N=20`) run on that same run directory. `WEEK` is
+- `Makefile` (repo root): `make eval SPEC=<name> [SYNC=1]` runs
+  `evals.llm_judge evals/specs/<name>.yaml`; `make report SPEC=<name>
+  [SCORING=path] [FULL=1]`, `make agreement SPEC=<name>` and `make approval
+  SPEC=<name>` (`CHECK_N=20`) run on `evals/runs/<name>`. `SPEC` is
   required.
-- `evals/generate.py` (`python -m evals.generate --week W [-n 30] [--seed 0]
-  [--min-ppg 5.0] [--config path] -o samples.jsonl`): samples players, not
-  prompts, since retrieval never sees the question text. Eligible players are the
-  fantasy roster's `ACT` players whose team plays in week `W`
-  (`teams_playing`, so no byes), weighted by the square of their PPR points
-  per game in REG weeks before `W` (`player_weights`); players under
-  `--min-ppg` are never drawn. `sample_players` draws `n` distinct players by
-  weight without replacement (more than are eligible raises). Same seed, same
-  samples.
+- `evals/generate.py`: samples players, not prompts, since retrieval never
+  sees the question text. `draw_samples(cfg, week, n, seed, min_ppg)`:
+  eligible players are the fantasy roster's `ACT` players whose team plays
+  in `week` (`teams_playing`, so no byes), weighted by the square of their
+  PPR points per game in REG weeks before `week` (`player_weights`); players
+  under `min_ppg` are never drawn. `sample_players` draws `n` distinct
+  players by weight without replacement (more than are eligible raises),
+  pinned to now (`as_of`). Same seed, same players. `python -m
+  evals.generate --week W [-n 30] [--seed 0] [--min-ppg 5.0] [--config path]
+  -o samples.jsonl` writes a samples file for `compare`; the LLM judge draws
+  its own from the spec.
 - `evals/compare.py` (`python -m evals.compare samples.jsonl [--config base]
-  -a A.yaml -b B.yaml -o evals/runs/<name>`): blind human A/B of news
-  retrieval, one judgment per sample. `Comparison(cfg_a, cfg_b, meta,
-  read_key, rng).run(samples, run_dir)` runs `retrieve_pair`, records
-  identical pairs as a tie without asking, and otherwise picks which config
-  goes first at random, asks with `ask_human`, and records the winner. Each judgment is
-  appended as it's made; a rerun skips judged samples. At the end it prints
-  the A wins, B wins, ties, and identical counts with the config paths from
-  `meta.json`, then A's win rate excluding ties and identicals with a Wilson
-  95% interval and a two-sided exact sign test p-value (`evals/stats.py`:
+  -a A.yaml -b B.yaml -o evals/runs/<name>`): blind human A/B of two
+  configs' news, one judgment per sample. `Comparison(cfg_a, cfg_b, meta,
+  read_key, rng).run(samples, run_dir)` runs `retrieve` with configs `a` and
+  `b`, records identical pairs as a tie without asking, and otherwise picks
+  which config goes first at random, asks, and records the winner. Each
+  judgment is appended as it's made; a rerun skips judged samples. `meta`
+  records both override files' data keyed by their paths. At the end it
+  prints the A wins, B wins, ties, and identical counts with the config
+  paths, then A's win rate excluding ties and identicals with a Wilson 95%
+  interval and a two-sided exact sign test p-value (`evals/stats.py`:
   `wilson_interval`, `sign_test`; stdlib only).
 - `evals/llm_judge/` is a package: `judge.py` (run as `python -m
   evals.llm_judge`, via `__main__.py`), `scoring.py`, `report.py`,
   `review.py`, `agreement.py`, `approval.py`. **The LLM only labels what
   each item is about; code applies weights, recency, and de-duplication and
-  computes the winner**, so there's no position bias to measure, the
-  weighting is explicit, and a run can be rescored without new calls.
-- `evals/llm_judge/judge.py` (`python -m evals.llm_judge samples.jsonl
-  [--config base] -a A.yaml -b B.yaml -o evals/runs/<name> [--sync]
-  [--workers 8] [--recheck N]`): judge model = the base config's
+  computes the scores**, so there's no position bias to measure, the
+  weighting is explicit, a run can be rescored without new calls, and any
+  number of configs costs one labeling call per player.
+- `evals/llm_judge/judge.py` (`python -m evals.llm_judge
+  evals/specs/<name>.yaml [--config base] [--sync] [--workers 8]`): loads the
+  spec, builds each config (base plus its overrides), draws the samples into
+  the run directory once (`draw_samples`), then labels, prints the report,
+  and rechecks `spec.recheck` samples. Judge model = the base config's
   `llm.judge_model`, recorded in `meta.json` with `rubric_version`.
-  `LLMJudge(cfg_a, cfg_b, meta, client, rng).run(samples, run_dir, sync,
-  workers)`: identical pairs are recorded without a call (no items); every
-  other pair is one request. Its input (`render_items`) is a header (player,
-  team, position, week, opponent), the roster context, then the union of both sides, deduped by
-  `doc_id`, shuffled with `random.Random(gsis_id)` (`shown_items`; seeded so
-  a rerun sends the same requests and can resume a batch), numbered 1..n,
-  each `source: title. summary`. No publish dates (recency is applied in
-  code, so showing them would count it twice) and no side markers. The
-  `RUBRIC` (cached system block) tells it to judge who matters from the
-  starters block, not its memory of a player, defines the five categories
-  for this player and week (pick the first that applies) and `same_as` (an earlier id
-  reporting the same news from another outlet or wording; a later update on
-  the same subject is not `same_as`). Output schema `JudgeLabels(items:
-  list[ItemVerdict(id, category, same_as, reason)])`, `MAX_TOKENS = 4096`.
-  `check_labels(verdict, n)` rejects missing, repeated, or unknown ids and a
-  `same_as` pointing at itself or a missing id; an invalid reply is treated
-  like a failed call: the pair isn't written and the next run retries it.
-  `to_labels` converts ids to doc_ids. Requests go through
-  `client.query_batch` (job file `<run>/batch_id`) or, with `--sync`,
-  `client.query_many(..., progress=True)`. Then it prints the report.
-  `--recheck N` (`LLMJudge.recheck(samples, run_dir, n, ...)`) then
-  re-labels N random labeled pairs (rebuilt from their doc_ids) with a fresh
-  shuffle from `rng`, leaves `labels.jsonl` alone, and prints
-  `label_agreement` as `Recheck`: category agreement (share of items given
-  the same category) and grouping agreement (share of item pairs both
-  labelings group the same way, together or apart). This is the judge
-  reliability number. A recheck batch isn't resumable (no job file). `.env`
-  is loaded for API credentials.
+  `LLMJudge(cfgs, meta, client, rng).run(samples, run_dir, sync, workers)`:
+  a sample whose lists are all the same is recorded without a call (no
+  items); every other sample is one request over the union of every
+  config's list. Its input (`render_items`) is a header (player, team,
+  position, week, opponent), the roster context, then that union, deduped
+  by `doc_id`, shuffled with `random.Random(gsis_id)` (`shown_items`; seeded
+  so a rerun sends the same requests and can resume a batch), numbered
+  1..n, each `source: title. summary`. No publish dates (recency is applied
+  in code, so showing them would count it twice) and nothing saying which
+  list an item came from. The `RUBRIC` (cached system block) tells it to
+  judge who matters from the starters block, not its memory of a player,
+  defines the five categories for this player and week (pick the first that
+  applies) and `same_as` (an earlier id reporting the same news from another
+  outlet or wording; a later update on the same subject is not `same_as`).
+  Output schema `JudgeLabels(items: list[ItemVerdict(id, category, same_as,
+  reason)])`, `MAX_TOKENS = 4096`. `check_labels(verdict, n)` rejects
+  missing, repeated, or unknown ids and a `same_as` pointing at itself or a
+  missing id; an invalid reply is treated like a failed call: the sample
+  isn't written and the next run retries it. `to_labels` converts ids to
+  doc_ids. Requests go through `client.query_batch` (job file
+  `<run>/batch_id`) or, with `--sync`, `client.query_many(...,
+  progress=True)`. `LLMJudge.recheck(samples, run_dir, n, ...)` re-labels n
+  random labeled samples (rebuilt from their doc_ids) with a fresh shuffle
+  from `rng`, leaves `labels.jsonl` alone, and gives `label_agreement` as
+  `Recheck`: category agreement (share of items given the same category) and
+  grouping agreement (share of item pairs both labelings group the same way,
+  together or apart). This is the judge reliability number. A recheck batch
+  isn't resumable (no job file). `.env` is loaded for API credentials.
 - `evals/llm_judge/scoring.py` (code only): `Scoring` (`weights` per
   category, `half_life_days`, `tie_margin`, `redundancy_penalty`; unknown
-  keys raise) loaded by
-  `load_scoring(path=SCORING_PATH)` from `evals/scoring.yaml` (weights 4 / 3
-  / 2 / 1 / -0.5 in category order, half-life 5 days, tie margin 0.25,
-  redundancy penalty -0.25).
+  keys raise) loaded by `load_scoring(path=SCORING_PATH)` from
+  `evals/scoring.yaml` (weights 4 / 3 / 2 / 1 / -0.5 in category order,
+  half-life 5 days, tie margin 0.25, redundancy penalty -0.25).
   `contribution(category, age_days)` = weight x 0.5 ^ (age / half-life) for
   positive weights, age = cutoff - published_at in days; negative weights
-  don't decay. `groups(items)` resolves `same_as` transitively
-  (union-find); an unlinked item is its own group. `scores(labels,
-  scoring, decay=True) -> (A, B)`: per side, the largest contribution among
-  that side's items in each group, summed over groups, plus
-  `redundancy_penalty` (not decayed) for each `redundant` item, i.e. each
-  item after the first of its group on that side (`redundant(labels) -> (A,
-  B)` counts them); full sides are scored, so shared items cancel. `scored_winner`: the higher score, or tie when
-  `|A - B| <= tie_margin`; identical pairs are always a tie. `scores(...,
-  decay=False)` scores every item at its full weight; `age_days(labels, item)`.
+  don't decay. `groups(items)` resolves `same_as` transitively (union-find);
+  an unlinked item is its own group. `scores(labels, scoring, decay=True) ->
+  {config: score}`: per list, the largest contribution among its items in
+  each group, summed over groups, plus `redundancy_penalty` (not decayed)
+  for each `redundant` item, i.e. each item after the first of its group in
+  that list (`redundant(labels) -> {config: count}`); full lists are scored,
+  so shared items cancel; every config scores 0 on an identical sample.
+  `scored_winner(labels, first, second, scoring)`: the higher-scoring of two
+  configs (its name), or `"tie"` when `|difference| <= tie_margin` or their
+  lists are the same. `scores(..., decay=False)` scores every item at its
+  full weight; `age_days(labels, item)`.
 - `evals/llm_judge/report.py` (`python -m evals.llm_judge.report
-  evals/runs/<llm run> [--scoring PATH]`): recomputes the report from
+  evals/runs/<name> [--scoring PATH] [--full]`): recomputes the report from
   stored labels alone, with no LLM calls. `report_lines(labels, meta,
-  scoring)`: A wins, B wins, ties, identical, A's win rate excluding
-  ties with Wilson CI and sign test, mean score per config over labeled
-  pairs, and per category how many items each side retrieved (summed over
-  samples, shared items counted on both sides), which shows what each ranker
-  surfaces.
+  scoring, full=False)`: how many samples were identical across every
+  config; each config against the baseline (the first), or with `full`
+  every pair (`<name> vs <other>`: wins, losses, ties, identical, then the
+  win rate excluding ties with a Wilson CI and sign test; with more than
+  three comparisons, a line that about 1 in 20 will show p < 0.05 by
+  chance); each config's score over the labeled samples (mean, median,
+  middle half by inclusive quartiles, range); and per category how many
+  items each config retrieved (summed over samples, shared items counted in
+  every list that has them), which shows what each ranker surfaces.
 - `evals/llm_judge/review.py`: `Review(cfg, read_key, rng)`, the ABC both
   hand checks share, generic over the unit a check asks about. `run(run_dir,
   n)` refuses a run without a `judge_model`, loads the samples named in
-  `meta.json`, and draws, at random, units of labeled (not identical) pairs
-  not yet reviewed, until the check's file holds `n` (a rerun just continues;
-  `q` stops). Each pair is rebuilt once from the recorded doc_ids
-  (`rebuild_pair`; its units are skipped if an item is gone from the store).
-  Subclasses define `name`, `keys(labels)` (the units of a pair, as record
-  keys), `key(record)`, `ask(labels, key, pair, title)`, `load(store)`,
-  `append(store, record)`. `--config` only supplies `news_dir` and
-  `max_summary_chars`. The two checks split what can make an outcome wrong:
-  agreement tests the labels item by item, approval tests whole decisions.
+  `meta.json`, and draws, at random, units of labeled (not identical)
+  samples not yet reviewed, until the check's file holds `n` (a rerun just
+  continues; `q` stops). Each sample is rebuilt once from the recorded
+  doc_ids (`rebuild`; its units are skipped if an item is gone from the
+  store). Subclasses define `name`, `keys(labels)` (the units of a sample,
+  as record keys), `key(record)`, `ask(labels, key, retrieval, title)`,
+  `load(store)`, `append(store, record)`. `--config` only supplies
+  `news_dir` and `max_summary_chars`. The two checks split what can make an
+  outcome wrong: agreement tests the labels item by item, approval tests
+  whole decisions.
 - `evals/llm_judge/agreement.py` (`python -m evals.llm_judge.agreement
-  evals/runs/<llm run> -n 20 [--config path]`): blind, per item. A unit is
-  `(gsis_id, doc_id)`, drawn only from items in just one list (shared items
-  cancel in scoring, so they can't change a winner). `AgreementCheck` shows
-  the item exactly as the judge saw it (`pairs.render_items`: the player
-  header and the item, no date, side, or label) and you pick its category
-  with `CATEGORY_PICK` (`1`-`5` in category order, `q` quit), recorded as
-  `ItemAgreement` in `agreement.jsonl`. `summary_lines(records, labels)`:
-  category agreement (your pick == the judge's label) with a Wilson CI, and
-  a 5 x 5 table of your category vs the judge's.
+  evals/runs/<name> -n 20 [--config path]`): blind, per item. A unit is
+  `(gsis_id, doc_id)`, drawn only from items some list lacks (an item in
+  every list cancels in scoring, so it can't change a winner).
+  `AgreementCheck` shows the item exactly as the judge saw it
+  (`pairs.render_items`: the player header and the item, no date, list, or
+  label) and you pick its category with `CATEGORY_PICK` (`1`-`5` in
+  category order, `q` quit), recorded as `ItemAgreement` in
+  `agreement.jsonl`. `summary_lines(records, labels)`: category agreement
+  (your pick == the judge's label) with a Wilson CI, and a 5 x 5 table of
+  your category vs the judge's.
 - `evals/llm_judge/approval.py` (`python -m evals.llm_judge.approval
-  evals/runs/<llm run> -n 20 [--scoring PATH] [--config path]`): not blind,
-  per player (a unit is the pair). `ApprovalCheck(cfg, ..., scoring=)` picks
-  which config shows as FIRST at random, shows the pair, the roster context,
-  then `labels_text(labels, pair, first, scoring)`: each item (in the pair's
-  order: shared, FIRST's, SECOND's) as `[BOTH|FIRST|SECOND] category, group
-  k, <age> days old, <weight> -> <decayed value>: title` plus its reason
-  (groups numbered in display order), then one line per list,
-  `FIRST: raw_score=… recency_adjusted=… redundant=…` (totals before and
-  after decay, penalty included in both, and the redundant item count),
-  and `Decision: FIRST|SECOND|tie` (from the decayed scores). `y` / `n`
-  records `ApprovalJudgment(gsis_id, approved)` in `approval.jsonl`; the
-  summary gives the approval rate with a Wilson CI.
+  evals/runs/<name> -n 20 [--scoring PATH] [--config path]`): not blind,
+  per player (a unit is the sample). `ApprovalCheck(cfg, ..., scoring=)`
+  shows every list in a random order as LIST 1..N (`render_lists`), the
+  roster context, then `labels_text(labels, retrieval, order, scoring)`:
+  each item (items every list has first, then by the first list that has
+  it, newest first) as `[ALL|1,3|...] category, group k, <age> days old,
+  <weight> -> <decayed value>: title` plus its reason (groups numbered in
+  display order), then one line per list, best first, `LIST 2:
+  raw_score=… recency_adjusted=… redundant=…` (totals before and after
+  decay, penalty included in both, and the redundant item count), and
+  `Best: LIST 2` (every list within `tie_margin` of the top, marked
+  `(tied)`). `y` / `n` records `ApprovalJudgment(gsis_id, approved)` in
+  `approval.jsonl`; the summary gives the approval rate with a Wilson CI.
 
 ## LLM usage
 
@@ -1395,3 +1422,20 @@ The **body is authoritative** (current state); the log is provenance.
   merging into it (every other section still merges), so a stacked override
   can fuse a subset. `evals/configs/hybrid.yaml` holds the equal-weight
   three-ranker dict; `config.yaml` stays on `bm25`.
+- 2026-12-05 — An LLM eval is a stored spec (`evals/specs/<name>.yaml`: week,
+  draw, recheck, and named configs as override files or inline overrides,
+  the first the baseline), run with `python -m evals.llm_judge <spec>` or
+  `make eval SPEC=<name>`; the run lives in `evals/runs/<name>` with its
+  samples drawn once. Replaces the LLM judge's `-a` / `-b` / `-o` and the
+  Makefile's `WEEK` / `A` / `B` variables; the human `compare` keeps `-a` /
+  `-b`.
+- 2026-12-05 — Any number of configs per LLM run: one labeling call per
+  player over the union of every config's list, per-config scores,
+  pairwise winners from them. `RunMeta.configs` stores each config's
+  override data, so an edited override file can't silently resume a run.
+- 2026-12-05 — The report compares each config with the first (baseline) by
+  default, every pair with `--full` (with a multiple-comparisons warning
+  past three), and always shows each config's score distribution (mean,
+  median, middle half, range).
+- 2026-12-05 — Approval shows all N lists (LIST 1..N, random order) with
+  per-list totals and the best list; agreement draws items some list lacks.
