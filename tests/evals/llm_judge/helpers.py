@@ -1,8 +1,8 @@
 """Fixtures for checking an LLM-labeled run: a run directory with labels, samples, and stored news."""
 
+from evals.core.models import ItemLabel, RunMeta, SampleLabels
+from evals.core.run_store import RunStore, write_samples
 from evals.llm_judge.scoring import Scoring, Weights
-from evals.models import ItemLabel, RunMeta, SampleLabels
-from evals.run_store import RunStore, write_samples
 from ffassistant.ingest.models import NewsItem
 from ffassistant.ingest.store import NewsStore
 from tests.evals.helpers import NOW, SAMPLES, stub_retrieval

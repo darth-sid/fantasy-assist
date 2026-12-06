@@ -7,12 +7,12 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
+from evals.core.models import CATEGORIES, ItemAgreement, SampleLabels
+from evals.core.pairs import Retrieval, render_items
+from evals.core.run_store import RunStore
+from evals.core.stats import wilson_interval
+from evals.core.tui import Prompt, ask
 from evals.llm_judge.review import Review
-from evals.models import CATEGORIES, ItemAgreement, SampleLabels
-from evals.pairs import Retrieval, render_items
-from evals.run_store import RunStore
-from evals.stats import wilson_interval
-from evals.tui import Prompt, ask
 from ffassistant.config import CONFIG_PATH, load_config
 
 CATEGORY_PICK = Prompt(

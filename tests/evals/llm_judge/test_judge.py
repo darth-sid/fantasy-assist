@@ -4,6 +4,7 @@ import re
 
 import pytest
 
+from evals.core.models import ItemLabel, RunMeta, SampleLabels
 from evals.llm_judge.judge import (
     MAX_TOKENS,
     RUBRIC,
@@ -16,7 +17,6 @@ from evals.llm_judge.judge import (
     label_agreement,
     recheck_lines,
 )
-from evals.models import ItemLabel, RunMeta, SampleLabels
 from ffassistant.clients.llm_client import LLMClient, StructuredResponse
 from ffassistant.ingest.store import NewsStore
 from tests.evals.helpers import CFG, CFG_B, SAMPLES, stub_retrieval
@@ -284,8 +284,8 @@ def test_three_configs_are_labeled_in_one_call_over_their_union(monkeypatch, tmp
 def test_a_spec_run_draws_samples_once_then_labels_and_reports(monkeypatch, tmp_path, capsys):
     import sys
 
+    import evals.core.run_store as run_store_module
     import evals.llm_judge.judge as judge_module
-    import evals.run_store as run_store_module
 
     spec = tmp_path / "rankers.yaml"
     spec.write_text("week: 11\nrecheck: 0\nconfigs:\n  bm25: {news: {ranker: bm25}}\n  recency: {news: {ranker: recency}}\n")

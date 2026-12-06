@@ -2,6 +2,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
+from evals.core.models import ItemLabel, SampleLabels
 from evals.llm_judge.scoring import (
     SCORING_PATH,
     Scoring,
@@ -13,7 +14,6 @@ from evals.llm_judge.scoring import (
     scored_winner,
     scores,
 )
-from evals.models import ItemLabel, SampleLabels
 
 CUTOFF = datetime.fromisoformat("2026-11-20T12:00:00+00:00")
 SCORING = Scoring(

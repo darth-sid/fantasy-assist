@@ -4,7 +4,7 @@ from pydantic import ValidationError
 
 from ffassistant.config import CONFIG_PATH, REPO_ROOT, load_config
 
-HYBRID_OVERRIDE = REPO_ROOT / "evals" / "configs" / "hybrid.yaml"
+HYBRID_OVERRIDE = REPO_ROOT / "evals" / "data" / "configs" / "hybrid.yaml"
 
 
 def _write(tmp_path, data: dict):

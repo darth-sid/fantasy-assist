@@ -2,8 +2,8 @@ import random
 
 import pytest
 
+from evals.core.models import ItemAgreement
 from evals.llm_judge.agreement import AgreementCheck, summary_lines
-from evals.models import ItemAgreement
 from tests.evals.helpers import SAMPLES
 from tests.evals.llm_judge.helpers import A_WINS, B_WINS, labeled, llm_run
 from tests.helpers import with_news_dir

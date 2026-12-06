@@ -1,4 +1,4 @@
-from evals.tui import Prompt, ask
+from evals.core.tui import Prompt, ask
 
 PROMPT = Prompt(keys={"y": "yes", "n": "no"}, help="y / n")
 

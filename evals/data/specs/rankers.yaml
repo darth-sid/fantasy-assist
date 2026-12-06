@@ -1,0 +1,11 @@
+# The news rankers side by side. Run: make eval SPEC=rankers (or python -m evals.llm_judge evals/data/specs/rankers.yaml)
+week: 12
+n: 100
+seed: 0
+recheck: 25  # labeled samples re-labeled to measure judge reliability; 0 skips it
+configs:  # name -> an override file or inline overrides; the first is the baseline
+  bm25: evals/data/configs/bm25.yaml
+  dense: evals/data/configs/dense.yaml
+  recency: evals/data/configs/recency.yaml
+  hybrid: evals/data/configs/hybrid.yaml
+  hybrid-no-recency: {news: {ranker: {bm25: 1, dense: 1}}}

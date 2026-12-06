@@ -2,7 +2,7 @@ import random
 from datetime import timedelta
 
 from evals.llm_judge.approval import ApprovalCheck, summary_lines
-from evals.models import ApprovalJudgment
+from evals.core.models import ApprovalJudgment
 from tests.evals.helpers import SAMPLES
 from tests.evals.helpers import NOW
 from ffassistant.ingest.store import NewsStore

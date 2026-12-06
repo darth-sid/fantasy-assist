@@ -5,4 +5,4 @@ PROMPT.md
 
 data/
 .cache/
-evals/runs/
+evals/data/runs/

@@ -9,9 +9,9 @@ from itertools import combinations
 from pathlib import Path
 
 from evals.llm_judge.scoring import SCORING_PATH, Scoring, load_scoring, scored_winner, scores
-from evals.models import CATEGORIES, RunMeta, SampleLabels
-from evals.run_store import RunStore
-from evals.stats import win_rate_line
+from evals.core.models import CATEGORIES, RunMeta, SampleLabels
+from evals.core.run_store import RunStore
+from evals.core.stats import win_rate_line
 
 
 def _versus_lines(labels: list[SampleLabels], name: str, baseline: str, scoring: Scoring) -> list[str]:

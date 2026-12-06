@@ -7,6 +7,11 @@ import argparse
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from evals.core.models import ApprovalJudgment, SampleLabels
+from evals.core.pairs import Retrieval, render_lists
+from evals.core.run_store import RunStore
+from evals.core.stats import wilson_interval
+from evals.core.tui import Prompt, ask
 from evals.llm_judge.review import Review
 from evals.llm_judge.scoring import (
     SCORING_PATH,
@@ -18,11 +23,6 @@ from evals.llm_judge.scoring import (
     redundant,
     scores,
 )
-from evals.models import ApprovalJudgment, SampleLabels
-from evals.pairs import Retrieval, render_lists
-from evals.run_store import RunStore
-from evals.stats import wilson_interval
-from evals.tui import Prompt, ask
 from ffassistant.config import CONFIG_PATH, load_config
 
 APPROVE = Prompt(keys={"y": "yes", "n": "no", "q": "quit"}, help="y acceptable   n not acceptable   q quit")

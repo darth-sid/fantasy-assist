@@ -12,7 +12,7 @@ from ffassistant.config import REPO_ROOT
 
 
 class EvalSpec(BaseModel):
-    """Read from evals/specs/<name>.yaml; each config is an override file (relative to the repo root)
+    """Read from evals/data/specs/<name>.yaml; each config is an override file (relative to the repo root)
     or the same overrides inline, merged over the base config."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)

@@ -2,8 +2,8 @@
 
 from datetime import datetime, timezone
 
-import evals.pairs as pairs_module
-from evals.models import EvalSample
+import evals.core.pairs as pairs_module
+from evals.core.models import EvalSample
 from ffassistant.answering.models import ResolvedContext, SourceResult
 from ffassistant.answering.sources.news import NewsData, NewsEntry
 from ffassistant.answering.sources.schedule import ScheduleData, ScheduleWeek

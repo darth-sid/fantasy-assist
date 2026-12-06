@@ -1,7 +1,7 @@
 import pytest
 
-from evals.models import Judgment, RunMeta
-from evals.run_store import RunStore, load_samples, write_samples
+from evals.core.models import Judgment, RunMeta
+from evals.core.run_store import RunStore, load_samples, write_samples
 from tests.evals.helpers import SAMPLES
 
 META = RunMeta(samples="s.jsonl", configs={"a.yaml": {}, "b.yaml": {}})

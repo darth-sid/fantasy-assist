@@ -1,5 +1,5 @@
+from evals.core.models import RunMeta
 from evals.llm_judge.report import report_lines
-from evals.models import RunMeta
 from tests.evals.helpers import SAMPLES
 from tests.evals.llm_judge.helpers import A_WINS, SCORING, labeled
 

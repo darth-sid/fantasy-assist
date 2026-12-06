@@ -6,8 +6,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from evals.models import EvalSample, Side
-from evals.tui import Prompt
+from evals.core.models import EvalSample, Side
+from evals.core.tui import Prompt
 from ffassistant.answering.context import render_team_context
 from ffassistant.answering.models import ResolvedContext, SourceResult
 from ffassistant.answering.player_context import player_context

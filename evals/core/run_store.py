@@ -6,7 +6,14 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from evals.models import ApprovalJudgment, EvalSample, ItemAgreement, Judgment, RunMeta, SampleLabels
+from evals.core.models import (
+    ApprovalJudgment,
+    EvalSample,
+    ItemAgreement,
+    Judgment,
+    RunMeta,
+    SampleLabels,
+)
 from ffassistant.config import REPO_ROOT
 
 _META = "meta.json"
@@ -16,7 +23,7 @@ _AGREEMENTS = "agreement.jsonl"
 _APPROVALS = "approval.jsonl"
 _BATCH = "batch_id"
 _SAMPLES = "samples.jsonl"
-RUNS_DIR = REPO_ROOT / "evals" / "runs"
+RUNS_DIR = REPO_ROOT / "evals" / "data" / "runs"
 
 
 def _read_jsonl[T: BaseModel](path: Path, model: type[T]) -> list[T]:
@@ -35,7 +42,7 @@ def _append_jsonl(path: Path, records: list[BaseModel]) -> None:
 
 
 def spec_run_dir(spec_path: Path) -> Path:
-    """Where a spec's run lives: evals/runs/<spec file name>."""
+    """Where a spec's run lives: evals/data/runs/<spec file name>."""
     return RUNS_DIR / spec_path.stem
 
 

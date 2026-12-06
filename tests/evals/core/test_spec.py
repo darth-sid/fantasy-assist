@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
 
-from evals.spec import load_spec
+from evals.core.spec import load_spec
 from ffassistant.config import load_config
 
 
@@ -14,7 +14,7 @@ def _spec(tmp_path, text: str):
 def test_configs_can_be_files_or_inline_overrides_in_spec_order(tmp_path):
     spec = _spec(
         tmp_path,
-        "week: 13\nconfigs:\n  bm25: evals/configs/bm25.yaml\n  dense: {news: {ranker: dense}}\n",
+        "week: 13\nconfigs:\n  bm25: evals/data/configs/bm25.yaml\n  dense: {news: {ranker: dense}}\n",
     )
 
     assert (spec.week, spec.n, spec.seed, spec.recheck) == (13, 30, 0, 5)
@@ -31,7 +31,7 @@ def test_inline_overrides_merge_like_files():
 @pytest.mark.parametrize(
     "text, problem",
     [
-        ("week: 13\nconfigs:\n  bm25: evals/configs/bm25.yaml\n", "at least two configs"),
+        ("week: 13\nconfigs:\n  bm25: evals/data/configs/bm25.yaml\n", "at least two configs"),
         ("week: 13\nweeks: 2\nconfigs: {a: {}, b: {}}\n", "weeks"),
         ("configs: {a: {}, b: {}}\n", "week"),
     ],
@@ -44,7 +44,7 @@ def test_bad_specs_raise(tmp_path, text, problem):
 def test_the_example_specs_load_and_their_configs_validate():
     from ffassistant.config import REPO_ROOT
 
-    for path in (REPO_ROOT / "evals" / "specs").glob("*.yaml"):
+    for path in (REPO_ROOT / "evals" / "data" / "specs").glob("*.yaml"):
         spec = load_spec(path)
         for overrides in spec.overrides().values():
             load_config(overrides=[overrides])

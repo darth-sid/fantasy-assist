@@ -15,10 +15,10 @@ from pydantic import BaseModel, Field
 from evals.generate import draw_samples
 from evals.llm_judge.report import report_lines
 from evals.llm_judge.scoring import groups, load_scoring
-from evals.models import CATEGORIES, Category, EvalSample, ItemLabel, RunMeta, SampleLabels
-from evals.pairs import Retrieval, check_seasons, doc_ids, rebuild, render_items, retrieve
-from evals.run_store import RunStore, load_samples, samples_path, spec_run_dir, write_samples
-from evals.spec import load_spec
+from evals.core.models import CATEGORIES, Category, EvalSample, ItemLabel, RunMeta, SampleLabels
+from evals.core.pairs import Retrieval, check_seasons, doc_ids, rebuild, render_items, retrieve
+from evals.core.run_store import RunStore, load_samples, samples_path, spec_run_dir, write_samples
+from evals.core.spec import load_spec
 from ffassistant.answering.sources.news import NewsEntry
 from ffassistant.clients.llm_client import (
     LLMClient,
@@ -271,7 +271,7 @@ def _problem(response: StructuredResponse | QueryError, n: int) -> str | None:
 def main() -> None:
     load_dotenv()
     parser = argparse.ArgumentParser(prog="python -m evals.llm_judge")
-    parser.add_argument("spec", type=Path, help="eval spec, e.g. evals/specs/rankers.yaml")
+    parser.add_argument("spec", type=Path, help="eval spec, e.g. evals/data/specs/rankers.yaml")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="base config the spec's configs override")
     parser.add_argument("--sync", action="store_true", help="concurrent calls instead of a batch")
     parser.add_argument("--workers", type=int, default=8, help="concurrent calls with --sync")

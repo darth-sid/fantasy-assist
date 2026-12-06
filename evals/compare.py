@@ -9,12 +9,12 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from evals.cli import add_config_args, load_configs, override_data
-from evals.models import EvalSample, Judgment, RunMeta
-from evals.pairs import PICK, check_seasons, doc_ids, render_pair, retrieve, winner
-from evals.run_store import RunStore, load_samples
-from evals.stats import win_rate_line
-from evals.tui import ask, read_key
+from evals.core.cli import add_config_args, load_configs, override_data
+from evals.core.models import EvalSample, Judgment, RunMeta
+from evals.core.pairs import PICK, check_seasons, doc_ids, render_pair, retrieve, winner
+from evals.core.run_store import RunStore, load_samples
+from evals.core.stats import win_rate_line
+from evals.core.tui import ask, read_key
 from ffassistant.config import Config
 
 

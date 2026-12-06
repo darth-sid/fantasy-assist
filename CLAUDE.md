@@ -129,7 +129,7 @@ cron), and three sections: `llm` (`LLMConfig`: `provider` `anthropic`,
 ranker name (`bm25` / `dense` / `recency`) -> positive weight to fuse those
 rankers, the dict being the list of fused rankers, so leaving one out
 excludes it; empty, unknown names, and non-positive weights raise;
-`evals/configs/hybrid.yaml` fuses all three at weight 1), `rrf_k` (60, a
+`evals/data/configs/hybrid.yaml` fuses all three at weight 1), `rrf_k` (60, a
 positive int, the fusion constant, used only by a dict `ranker`), the query templates `query_team` / `query_opponent` (keyword bags for
 BM25) and `query_team_dense` / `query_opponent_dense` (sentences, used when
 `ranker` is `dense`), all with placeholders `{player}`, `{team}`,
@@ -385,7 +385,7 @@ the `SourceResult` envelope (`source`, `status`, `as_of`, `data`, `error`).
   `gametime` is null), None on a bye. Also `target_week(schedule, week)` (that
   week's `ScheduleWeek`, None when the schedule isn't `ok`) and `news_cutoff`
   (above), pure helpers over a loaded schedule that `generate.py` and
-  `evals/pairs.py` both use. Known simplification: it uses the player's team as of
+  `evals/core/pairs.py` both use. Known simplification: it uses the player's team as of
   the target week, so a player traded mid-season gets past weeks matched against
   the wrong team's schedule.
 - `defense.py` (`DefenseData`: `position`, `rows: list[DefenseRow]`): the league
@@ -572,24 +572,29 @@ Working mode: **Build** — the user designs, Claude implements to spec.
 
 `evals/` is a top-level package beside `ffassistant/` for offline evaluation
 (`python -m evals.<tool>`). It may import anything in `ffassistant`;
-`ffassistant` never imports `evals`. Tests are in `tests/evals/` (shared fakes
-in `tests/evals/helpers.py`). Generated files go in gitignored `evals/runs/`.
-`evals/scoring.yaml` is the LLM-label scoring file (below).
+`ffassistant` never imports `evals`. Layout: the commands at the top
+(`generate.py`, `compare.py`, the `llm_judge/` package), what they share in
+`evals/core/` (`models`, `pairs`, `run_store`, `spec`, `stats`, `tui`,
+`cli`; imported as `evals.core.<module>`), and everything that isn't code in
+`evals/data/` (`configs/`, `specs/`, `scoring.yaml`, and the gitignored
+`runs/`). Tests are in `tests/evals/`, mirroring it (`tests/evals/core/`;
+shared fakes in `tests/evals/helpers.py`).
+`evals/data/scoring.yaml` is the LLM-label scoring file (below).
 
-**Specs** (`evals/spec.py`): an LLM eval is a stored spec,
-`evals/specs/<name>.yaml`, loaded by `load_spec(path) -> EvalSpec`: `week`,
+**Specs** (`evals/core/spec.py`): an LLM eval is a stored spec,
+`evals/data/specs/<name>.yaml`, loaded by `load_spec(path) -> EvalSpec`: `week`,
 `n` (30), `seed` (0), `min_ppg` (5.0), `recheck` (5; labeled samples
 re-labeled for judge reliability, 0 skips it), and `configs`, name ->
 overrides merged over the base config, each an override file (a path from the
-repo root, e.g. `evals/configs/dense.yaml`) or the same overrides inline;
+repo root, e.g. `evals/data/configs/dense.yaml`) or the same overrides inline;
 spec order is kept and the first is the baseline; at least two; unknown keys
 raise. `spec.overrides()` reads the files, giving name -> override data.
 `load_config` takes inline override dicts as well as files. Override files
-live in `evals/configs/` (`bm25.yaml`, `recency.yaml`, `dense.yaml`, each
+live in `evals/data/configs/` (`bm25.yaml`, `recency.yaml`, `dense.yaml`, each
 just `news: {ranker: ...}`, and `hybrid.yaml`, `news: {ranker: {bm25: 1,
-dense: 1, recency: 1}}`). `evals/specs/rankers.yaml` compares the rankers.
+dense: 1, recency: 1}}`). `evals/data/specs/rankers.yaml` compares the rankers.
 
-**Records** (`evals/models.py`) store only what isn't derivable.
+**Records** (`evals/core/models.py`) store only what isn't derivable.
 - `EvalSample`: `season`, `week`, `as_of` (generation time, ISO 8601 UTC),
   `gsis_id` (unique within a samples file, so it keys every record),
   `full_name`, `position`.
@@ -619,8 +624,8 @@ dense: 1, recency: 1}}`). `evals/specs/rankers.yaml` compares the rankers.
 - `ApprovalJudgment`: `gsis_id`, `approved` (whether the judge's labels and
   the scores they give were acceptable for that player).
 
-**Storage** (`evals/run_store.py`) owns every eval file path; nothing else
-names a file. `spec_run_dir(spec_path)` is `evals/runs/<spec name>`, and
+**Storage** (`evals/core/run_store.py`) owns every eval file path; nothing else
+names a file. `spec_run_dir(spec_path)` is `evals/data/runs/<spec name>`, and
 `samples_path(run_dir)` its `samples.jsonl` (drawn once and kept, so the run
 judges the same frozen players however often it's resumed).
 `load_samples(path)` / `write_samples(path, samples)` for samples files.
@@ -636,7 +641,7 @@ run, writing `meta.json`, or resumes one, refusing if its `RunMeta` differs;
 (`approval.jsonl`), and `store.batch_file` (where a provider batch records
 its id while in flight).
 
-**Module layering** (no tool imports another tool): `models`, `stats` (also
+**Module layering** (no tool imports another tool): in `core/`, `models`, `stats` (also
 `win_rate_line`), `run_store` (models only), `spec`, `cli` (`compare`'s `-a`
 / `-b`), `tui` (no `evals` imports), `pairs` (models, `tui` for `Prompt`, and
 `ffassistant`), then the tools `generate` (also `draw_samples`, which the
@@ -645,7 +650,7 @@ only), `report` (scoring, run_store), `judge` (report, scoring, pairs, spec,
 generate), `review`, and its two checks `agreement` and `approval` (scoring,
 report, review; neither imports `judge`)).
 
-`evals/pairs.py` is what every judging tool shares, so a human and the LLM see
+`evals/core/pairs.py` is what every judging tool shares, so a human and the LLM see
 the same text. **Eval never sees news buckets**: a list is one flat list of
 `NewsEntry`s, the player, team, and opponent buckets concatenated in retrieved
 order without headings, since bucketing is a retrieval design choice.
@@ -674,7 +679,7 @@ one item this way, so you see it as the judge did. `winner(choice, first)`
 maps first / second / tie back to a / b / tie; `check_seasons` (a sample
 season that differs from a config's raises).
 
-`evals/tui.py` knows nothing about judging: `ask(title, body, prompt,
+`evals/core/tui.py` knows nothing about judging: `ask(title, body, prompt,
 read_key)` prints a titled block and returns the answer the first mapped key
 stands for (other keys ignored); a `Prompt(keys, help)` says which keys mean
 what; `read_key` reads one key in cbreak mode, arrows as `left` / `right` /
@@ -684,9 +689,9 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
 `approval.APPROVE` (`y` / `n` / `q`).
 
 - `Makefile` (repo root): `make eval SPEC=<name> [SYNC=1]` runs
-  `evals.llm_judge evals/specs/<name>.yaml`; `make report SPEC=<name>
+  `evals.llm_judge evals/data/specs/<name>.yaml`; `make report SPEC=<name>
   [SCORING=path] [FULL=1]`, `make agreement SPEC=<name>` and `make approval
-  SPEC=<name>` (`CHECK_N=20`) run on `evals/runs/<name>`. `SPEC` is
+  SPEC=<name>` (`CHECK_N=20`) run on `evals/data/runs/<name>`. `SPEC` is
   required.
 - `evals/generate.py`: samples players, not prompts, since retrieval never
   sees the question text. `draw_samples(cfg, week, n, seed, min_ppg)`:
@@ -700,7 +705,7 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
   -o samples.jsonl` writes a samples file for `compare`; the LLM judge draws
   its own from the spec.
 - `evals/compare.py` (`python -m evals.compare samples.jsonl [--config base]
-  -a A.yaml -b B.yaml -o evals/runs/<name>`): blind human A/B of two
+  -a A.yaml -b B.yaml -o evals/data/runs/<name>`): blind human A/B of two
   configs' news, one judgment per sample. `Comparison(cfg_a, cfg_b, meta,
   read_key, rng).run(samples, run_dir)` runs `retrieve` with configs `a` and
   `b`, records identical pairs as a tie without asking, and otherwise picks
@@ -709,7 +714,7 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
   records both override files' data keyed by their paths. At the end it
   prints the A wins, B wins, ties, and identical counts with the config
   paths, then A's win rate excluding ties and identicals with a Wilson 95%
-  interval and a two-sided exact sign test p-value (`evals/stats.py`:
+  interval and a two-sided exact sign test p-value (`evals/core/stats.py`:
   `wilson_interval`, `sign_test`; stdlib only).
 - `evals/llm_judge/` is a package: `judge.py` (run as `python -m
   evals.llm_judge`, via `__main__.py`), `scoring.py`, `report.py`,
@@ -719,7 +724,7 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
   weighting is explicit, a run can be rescored without new calls, and any
   number of configs costs one labeling call per player.
 - `evals/llm_judge/judge.py` (`python -m evals.llm_judge
-  evals/specs/<name>.yaml [--config base] [--sync] [--workers 8]`): loads the
+  evals/data/specs/<name>.yaml [--config base] [--sync] [--workers 8]`): loads the
   spec, builds each config (base plus its overrides), draws the samples into
   the run directory once (`draw_samples`), then labels, prints the report,
   and rechecks `spec.recheck` samples. Judge model = the base config's
@@ -755,7 +760,7 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
 - `evals/llm_judge/scoring.py` (code only): `Scoring` (`weights` per
   category, `half_life_days`, `tie_margin`, `redundancy_penalty`; unknown
   keys raise) loaded by `load_scoring(path=SCORING_PATH)` from
-  `evals/scoring.yaml` (weights 4 / 3 / 2 / 1 / -0.5 in category order,
+  `evals/data/scoring.yaml` (weights 4 / 3 / 2 / 1 / -0.5 in category order,
   half-life 5 days, tie margin 0.25, redundancy penalty -0.25).
   `contribution(category, age_days)` = weight x 0.5 ^ (age / half-life) for
   positive weights, age = cutoff - published_at in days; negative weights
@@ -771,7 +776,7 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
   lists are the same. `scores(..., decay=False)` scores every item at its
   full weight; `age_days(labels, item)`.
 - `evals/llm_judge/report.py` (`python -m evals.llm_judge.report
-  evals/runs/<name> [--scoring PATH] [--full]`): recomputes the report from
+  evals/data/runs/<name> [--scoring PATH] [--full]`): recomputes the report from
   stored labels alone, with no LLM calls. `report_lines(labels, meta,
   scoring, full=False)`: how many samples were identical across every
   config; each config against the baseline (the first), or with `full`
@@ -796,7 +801,7 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
   outcome wrong: agreement tests the labels item by item, approval tests
   whole decisions.
 - `evals/llm_judge/agreement.py` (`python -m evals.llm_judge.agreement
-  evals/runs/<name> -n 20 [--config path]`): blind, per item. A unit is
+  evals/data/runs/<name> -n 20 [--config path]`): blind, per item. A unit is
   `(gsis_id, doc_id)`, drawn only from items some list lacks (an item in
   every list cancels in scoring, so it can't change a winner).
   `AgreementCheck` shows the item exactly as the judge saw it
@@ -807,7 +812,7 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
   (your pick == the judge's label) with a Wilson CI, and a 5 x 5 table of
   your category vs the judge's.
 - `evals/llm_judge/approval.py` (`python -m evals.llm_judge.approval
-  evals/runs/<name> -n 20 [--scoring PATH] [--config path]`): not blind,
+  evals/data/runs/<name> -n 20 [--scoring PATH] [--config path]`): not blind,
   per player (a unit is the sample). `ApprovalCheck(cfg, ..., scoring=)`
   shows every list in a random order as LIST 1..N (`render_lists`), the
   roster context, then `labels_text(labels, retrieval, order, scoring)`:
@@ -1439,3 +1444,6 @@ The **body is authoritative** (current state); the log is provenance.
   median, middle half, range).
 - 2026-12-05 — Approval shows all N lists (LIST 1..N, random order) with
   per-list totals and the best list; agreement draws items some list lacks.
+- 2026-12-05 — `evals/` splits code from data: shared modules move to
+  `evals/core/` (imports become `evals.core.<module>`), and configs, specs,
+  `scoring.yaml`, and runs move to `evals/data/`. Commands are unchanged.

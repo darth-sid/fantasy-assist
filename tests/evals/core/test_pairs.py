@@ -1,7 +1,7 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 
-from evals.pairs import Retrieval, render_lists, render_pair
+from evals.core.pairs import Retrieval, render_lists, render_pair
 from tests.evals.helpers import SAMPLES, entry
 
 CUTOFF = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)

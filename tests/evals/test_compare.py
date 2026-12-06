@@ -3,9 +3,9 @@ import random
 
 import pytest
 
-import evals.pairs as pairs_module
+import evals.core.pairs as pairs_module
 from evals.compare import Comparison, summary_lines
-from evals.models import Judgment, RunMeta
+from evals.core.models import Judgment, RunMeta
 from ffassistant.answering.models import SourceResult
 from ffassistant.answering.sources.schedule import ScheduleData, ScheduleWeek
 from tests.evals.helpers import CFG, CFG_B, NOW, SAMPLES, stub_retrieval

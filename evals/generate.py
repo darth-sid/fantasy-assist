@@ -9,8 +9,8 @@ from pathlib import Path
 
 import polars as pl
 
-from evals.models import EvalSample
-from evals.run_store import write_samples
+from evals.core.models import EvalSample
+from evals.core.run_store import write_samples
 from ffassistant.clients.nflreadpy_client import load_player_stats, load_schedules
 from ffassistant.config import CONFIG_PATH, Config, load_config
 from ffassistant.resolution.roster import RosterPlayer, load_fantasy_roster

@@ -1,6 +1,6 @@
 import pytest
 
-from evals.stats import sign_test, wilson_interval
+from evals.core.stats import sign_test, wilson_interval
 
 
 def test_wilson_interval_matches_known_values():

@@ -113,7 +113,7 @@ ranked by `news.ranker` in `config.yaml`:
 
 Or give `ranker` a map of ranker -> weight to fuse several with reciprocal
 rank fusion (an item's score is the sum of `weight / (rrf_k + its rank)`
-across them, with `news.rrf_k` set to 60 in `config.yaml`). `evals/configs/hybrid.yaml` fuses
+across them, with `news.rrf_k` set to 60 in `config.yaml`). `evals/data/configs/hybrid.yaml` fuses
 all three:
 
 ```yaml
@@ -138,7 +138,7 @@ Rerun a question with `--debug` to see what each ranker picks.
 
 ## Comparing configs
 
-An eval is a stored spec in `evals/specs/<name>.yaml`: the week, how many
+An eval is a stored spec in `evals/data/specs/<name>.yaml`: the week, how many
 players to draw, and the configs to compare, each an override file or the
 same overrides inline, merged over `config.yaml`. The first config is the
 baseline.
@@ -148,14 +148,14 @@ week: 13
 n: 30          # players, weighted toward productive ones (seed: 0, min_ppg: 5.0)
 recheck: 5     # labeled samples re-labeled to check the judge's consistency; 0 skips it
 configs:
-  bm25: evals/configs/bm25.yaml                          # baseline
-  dense: evals/configs/dense.yaml
+  bm25: evals/data/configs/bm25.yaml                          # baseline
+  dense: evals/data/configs/dense.yaml
   hybrid-no-recency: {news: {ranker: {bm25: 1, dense: 1}}}
 ```
 
 The players' news is frozen at the moment they're drawn, and the run lives in
-`evals/runs/<name>/` (gitignored); every command can be rerun to resume.
-`evals/specs/rankers.yaml` compares the rankers.
+`evals/data/runs/<name>/` (gitignored); every command can be rerun to resume.
+`evals/data/specs/rankers.yaml` compares the rankers.
 
 ### LLM-judged (recommended)
 
@@ -175,7 +175,7 @@ checks.
 For each player, the judge labels every item any config retrieved, in one call
 however many configs there are (`player_role`, `own_offense`,
 `opponent_defense`, `game_context`, `unrelated`, and which items repeat the
-same story). `evals/scoring.yaml` turns labels into each config's score:
+same story). `evals/data/scoring.yaml` turns labels into each config's score:
 category weights, a recency half-life, a penalty for each item repeating a
 story already in its own list, and a tie margin. The report compares each
 config with the baseline (wins, losses, ties, the win rate with a 95%
@@ -197,10 +197,10 @@ The hand checks narrow down a wrong outcome:
 The same steps without make:
 
 ```bash
-python -m evals.llm_judge evals/specs/rankers.yaml [--sync]
-python -m evals.llm_judge.report evals/runs/rankers [--scoring my.yaml] [--full]
-python -m evals.llm_judge.agreement evals/runs/rankers -n 20
-python -m evals.llm_judge.approval evals/runs/rankers -n 20 [--scoring my.yaml]
+python -m evals.llm_judge evals/data/specs/rankers.yaml [--sync]
+python -m evals.llm_judge.report evals/data/runs/rankers [--scoring my.yaml] [--full]
+python -m evals.llm_judge.agreement evals/data/runs/rankers -n 20
+python -m evals.llm_judge.approval evals/data/runs/rankers -n 20 [--scoring my.yaml]
 ```
 
 ### By hand
@@ -208,8 +208,8 @@ python -m evals.llm_judge.approval evals/runs/rankers -n 20 [--scoring my.yaml]
 Two configs, blind:
 
 ```bash
-python -m evals.generate --week 13 -n 30 --seed 0 -o evals/runs/w13.jsonl
-python -m evals.compare evals/runs/w13.jsonl -a evals/configs/bm25.yaml -b evals/configs/recency.yaml -o evals/runs/w13-hand
+python -m evals.generate --week 13 -n 30 --seed 0 -o evals/data/runs/w13.jsonl
+python -m evals.compare evals/data/runs/w13.jsonl -a evals/data/configs/bm25.yaml -b evals/data/configs/recency.yaml -o evals/data/runs/w13-hand
 ```
 
 For each player you see two lists, FIRST and SECOND, in random order (items in

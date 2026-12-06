@@ -8,9 +8,9 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from evals.models import ItemLabel, SampleLabels
+from evals.core.models import ItemLabel, SampleLabels
 
-SCORING_PATH = Path(__file__).resolve().parents[1] / "scoring.yaml"
+SCORING_PATH = Path(__file__).resolve().parents[1] / "data" / "scoring.yaml"
 
 
 class Weights(BaseModel):

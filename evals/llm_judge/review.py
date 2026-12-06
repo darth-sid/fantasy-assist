@@ -11,10 +11,10 @@ from typing import ClassVar
 
 from pydantic import BaseModel
 
-from evals.models import SampleLabels
-from evals.pairs import Retrieval, rebuild
-from evals.run_store import RunStore
-from evals.tui import read_key
+from evals.core.models import SampleLabels
+from evals.core.pairs import Retrieval, rebuild
+from evals.core.run_store import RunStore
+from evals.core.tui import read_key
 from ffassistant.config import Config
 
 
