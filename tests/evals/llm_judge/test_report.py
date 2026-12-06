@@ -4,18 +4,53 @@ from tests.evals.helpers import SAMPLES
 from tests.evals.llm_judge.helpers import A_WINS, SCORING, labeled
 
 META = RunMeta(samples="s.jsonl", configs={"a": {}, "b": {}}, judge_model="m", rubric_version="v")
+THREE = META.model_copy(update={"configs": {"a": {}, "b": {}, "c": {}}})
 
 
-def test_each_config_against_the_baseline_mean_score_and_categories():
-    labels = [labeled(SAMPLES[0], A_WINS), labeled(SAMPLES[1], {}, a=["x"], b=["x"])]
+def _three_configs():
+    # Sample 1: a has the player news, b junk, c teammate news. Sample 2: every list the same.
+    categories = {"a-item": "player_role", "b-item": "unrelated", "c-item": "own_offense"}
+    return [
+        labeled(SAMPLES[0], categories, c=["c-item"]),
+        labeled(SAMPLES[1], {}, a=["x"], b=["x"], c=["x"]),
+    ]
 
-    lines = report_lines(labels, META, SCORING)
+
+def test_each_config_is_compared_with_the_first_by_default():
+    lines = report_lines(_three_configs(), THREE, SCORING)
 
     assert lines[0] == "Results (2 samples, judge m, rubric v, baseline a):"
     assert lines[1] == "  identical across every config (not sent to the judge): 1"
-    assert lines[2] == "  b vs a: 0 wins, 1 losses, 0 ties, 1 identical"
-    assert "  mean score over 1 labeled samples: a 4.00, b -0.50" in lines
-    assert any(line.split() == ["player_role", "1", "0"] for line in lines)
+    assert "  b vs a: 0 wins, 1 losses, 0 ties, 1 identical" in lines
+    assert "  c vs a: 0 wins, 1 losses, 0 ties, 1 identical" in lines
+    assert not any(line.startswith("  c vs b") for line in lines)
+
+
+def test_full_compares_every_pair():
+    lines = report_lines(_three_configs(), THREE, SCORING, full=True)
+
+    assert [line.split(":")[0].strip() for line in lines if " vs " in line] == ["b vs a", "c vs a", "c vs b"]
+    assert "  c vs b: 1 wins, 0 losses, 0 ties, 1 identical" in lines
+
+
+def test_score_distribution_per_config():
+    labels = [
+        labeled(SAMPLES[0], A_WINS),
+        labeled(SAMPLES[1], {"a-item": "game_context", "b-item": "own_offense"}),
+    ]
+
+    lines = report_lines(labels, META, SCORING)
+
+    assert "  score over 2 labeled samples (mean, median, middle half, range):" in lines
+    a_line = next(line for line in lines if line.strip().startswith("a "))
+    assert "mean   2.50" in a_line and "range 1.00 to 4.00" in a_line
+
+
+def test_category_counts_per_config():
+    lines = report_lines(_three_configs(), THREE, SCORING)
+
+    assert any(line.split() == ["player_role", "1", "0", "0"] for line in lines)
+    assert any(line.split() == ["own_offense", "0", "0", "1"] for line in lines)
 
 
 def test_a_different_scoring_file_changes_winners_without_llm_calls():
@@ -27,3 +62,14 @@ def test_a_different_scoring_file_changes_winners_without_llm_calls():
 
     assert "  b vs a: 0 wins, 1 losses, 0 ties, 0 identical" in default
     assert "  b vs a: 1 wins, 0 losses, 0 ties, 0 identical" in rescored
+
+
+def test_middle_half_stays_within_the_range():
+    labels = [
+        labeled(SAMPLES[0], A_WINS),
+        labeled(SAMPLES[1], {"a-item": "game_context", "b-item": "own_offense"}),
+    ]
+
+    a_line = next(line for line in report_lines(labels, META, SCORING) if line.strip().startswith("a "))
+
+    assert "middle 1.75 to 3.25  range 1.00 to 4.00" in a_line
