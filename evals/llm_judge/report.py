@@ -7,37 +7,48 @@ from collections import Counter
 from pathlib import Path
 
 from evals.llm_judge.scoring import SCORING_PATH, Scoring, load_scoring, scored_winner, scores
-from evals.models import CATEGORIES, PairLabels, RunMeta
+from evals.models import CATEGORIES, RunMeta, SampleLabels
 from evals.run_store import RunStore
 from evals.stats import win_rate_line
 
 
-def report_lines(labels: list[PairLabels], meta: RunMeta, scoring: Scoring) -> list[str]:
-    """Win counts and rate, mean score per config, and how many items of each category each side retrieved."""
+def _versus_lines(labels: list[SampleLabels], name: str, baseline: str, scoring: Scoring) -> list[str]:
+    differ = [record for record in labels if record.lists[name] != record.lists[baseline]]
+    outcomes = Counter(scored_winner(record, name, baseline, scoring) for record in differ)
+    return [
+        f"  {name} vs {baseline}: {outcomes[name]} wins, {outcomes[baseline]} losses, "
+        f"{outcomes['tie']} ties, {len(labels) - len(differ)} identical",
+        "  " + win_rate_line(outcomes[name], outcomes[baseline], name),
+    ]
+
+
+def report_lines(labels: list[SampleLabels], meta: RunMeta, scoring: Scoring) -> list[str]:
+    """Each config against the baseline (the first), mean score per config, and how many items of each
+    category each config retrieved."""
+    names = list(meta.configs)
+    baseline = names[0]
     judged = [record for record in labels if not record.identical]
-    counts = Counter(scored_winner(record, scoring) for record in judged)
-    side_scores = [scores(record, scoring) for record in judged]
-    categories = {side: Counter() for side in ("a", "b")}
+    lines = [
+        f"Results ({len(labels)} samples, judge {meta.judge_model}, rubric {meta.rubric_version}, "
+        f"baseline {baseline}):",
+        f"  identical across every config (not sent to the judge): {len(labels) - len(judged)}",
+    ]
+    for name in names[1:]:
+        lines += _versus_lines(labels, name, baseline, scoring)
+    if judged:
+        per_sample = [scores(record, scoring) for record in judged]
+        means = ", ".join(f"{name} {sum(s[name] for s in per_sample) / len(judged):.2f}" for name in names)
+        lines.append(f"  mean score over {len(judged)} labeled samples: {means}")
+
+    categories = {name: Counter() for name in names}
     for record in judged:
         category = {item.doc_id: item.category for item in record.items}
-        categories["a"].update(category[doc_id] for doc_id in record.a)
-        categories["b"].update(category[doc_id] for doc_id in record.b)
-
-    lines = [
-        f"Results ({len(labels)} pairs, judge {meta.judge_model}, rubric {meta.rubric_version}):",
-        f"  A ({meta.a_config}): {counts['a']} wins",
-        f"  B ({meta.b_config}): {counts['b']} wins",
-        f"  ties: {counts['tie']}",
-        f"  identical (not sent to the judge): {len(labels) - len(judged)}",
-        win_rate_line(counts["a"], counts["b"]),
-    ]
-    if judged:
-        mean_a = sum(a for a, _ in side_scores) / len(judged)
-        mean_b = sum(b for _, b in side_scores) / len(judged)
-        lines.append(f"  mean score over {len(judged)} labeled pairs: A {mean_a:.2f}, B {mean_b:.2f}")
-    lines.append("  items retrieved by category:      A     B")
-    for name in CATEGORIES:
-        lines.append(f"    {name:<28}{categories['a'][name]:>6}{categories['b'][name]:>6}")
+        for name in names:
+            categories[name].update(category[doc_id] for doc_id in record.lists[name])
+    width = max(len(name) for name in names) + 2
+    lines.append("  items retrieved by category:" + " " * 2 + "".join(f"{name:>{width}}" for name in names))
+    for category in CATEGORIES:
+        lines.append(f"    {category:<28}" + "".join(f"{categories[name][category]:>{width}}" for name in names))
     return lines
 
 

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, get_args
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel
 
@@ -28,8 +28,7 @@ class RunMeta(BaseModel):
     """What a run directory compares, written once to its meta.json."""
 
     samples: str
-    a_config: str
-    b_config: str
+    configs: dict[str, dict[str, Any]]  # name -> the overrides merged over the base config, in order
     judge_model: str | None = None  # set for LLM-judged runs
     rubric_version: str | None = None  # hash of the judge's rubric and categories, LLM runs only
 
@@ -59,20 +58,20 @@ class ItemLabel(BaseModel):
     reason: str
 
 
-class PairLabels(BaseModel):
-    """One sample's labeled items; winners are computed from these plus a scoring file.
-    Identical sides (a == b) aren't sent to the judge and have no items."""
+class SampleLabels(BaseModel):
+    """One sample's labeled items, the union of every config's list; scores are computed from these
+    plus a scoring file. When every list is the same, nothing is sent to the judge and items is empty."""
 
     gsis_id: str
     cutoff: str
-    a: list[str]  # doc_ids in retrieved order
-    b: list[str]
+    lists: dict[str, list[str]]  # config name -> doc_ids in retrieved order
     shown_order: list[str]  # doc_ids in the order the judge saw them
     items: list[ItemLabel]
 
     @property
     def identical(self) -> bool:
-        return self.a == self.b
+        """Every config retrieved the same items in the same order."""
+        return len({tuple(ids) for ids in self.lists.values()}) == 1
 
 
 class ApprovalJudgment(BaseModel):

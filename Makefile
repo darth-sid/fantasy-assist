@@ -1,15 +1,9 @@
-# End-to-end LLM eval of two news configs (evals/configs/<name>.yaml).
-#   make eval WEEK=12 A=bm25 B=recency    samples, labels, report, recheck
-#   make report WEEK=12 SCORING=my.yaml   rescore the stored labels, no LLM calls
-#   make agreement / make approval        hand checks (interactive)
+# LLM eval of the configs in a stored spec (evals/specs/<name>.yaml); the run lives in evals/runs/<name>.
+#   make eval SPEC=rankers              draw samples once, label, report, recheck
+#   make report SPEC=rankers            rescore the stored labels, no LLM calls (SCORING=)
+#   make agreement / make approval SPEC=rankers   hand checks (interactive)
 
-WEEK ?=
-N ?= 30
-SEED ?= 0
-A ?= bm25
-B ?= recency
-# Pairs re-labeled for judge reliability; 0 skips it.
-RECHECK ?= 5
+SPEC ?=
 # How many items (agreement) or players (approval) to review.
 CHECK_N ?= 20
 SCORING ?= evals/scoring.yaml
@@ -17,22 +11,14 @@ SCORING ?= evals/scoring.yaml
 SYNC ?=
 PY ?= python
 
-$(if $(WEEK),,$(error WEEK is required, e.g. make eval WEEK=12))
+$(if $(SPEC),,$(error SPEC is required, e.g. make eval SPEC=rankers))
 
-# Samples are pinned to when they were generated, so they're made once and reused.
-SAMPLES := evals/runs/w$(WEEK)-n$(N)-seed$(SEED).jsonl
-RUN := evals/runs/w$(WEEK)-n$(N)-seed$(SEED)-$(A)-vs-$(B)
+RUN := evals/runs/$(SPEC)
 
-.PHONY: eval samples report agreement approval
+.PHONY: eval report agreement approval
 
-eval: $(SAMPLES)
-	$(PY) -m evals.llm_judge $(SAMPLES) -a evals/configs/$(A).yaml -b evals/configs/$(B).yaml \
-		-o $(RUN) --recheck $(RECHECK) $(if $(SYNC),--sync)
-
-samples: $(SAMPLES)
-
-$(SAMPLES):
-	$(PY) -m evals.generate --week $(WEEK) -n $(N) --seed $(SEED) -o $@
+eval:
+	$(PY) -m evals.llm_judge evals/specs/$(SPEC).yaml $(if $(SYNC),--sync)
 
 report:
 	$(PY) -m evals.llm_judge.report $(RUN) --scoring $(SCORING)

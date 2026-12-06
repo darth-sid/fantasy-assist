@@ -1,7 +1,7 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 
-from evals.pairs import Pair, render_pair
+from evals.pairs import Retrieval, render_lists, render_pair
 from tests.evals.helpers import SAMPLES, entry
 
 CUTOFF = datetime(2026, 11, 20, 12, 0, tzinfo=timezone.utc)
@@ -11,10 +11,10 @@ def _entry(doc_id: str, day: int):
     return replace(entry(doc_id), published_at=f"2026-11-{day:02d}T15:00:00+00:00")
 
 
-def _pair() -> Pair:
+def _pair() -> Retrieval:
     a = [_entry("shared-old", 10), _entry("only-a", 15), _entry("shared-new", 18)]
     b = [_entry("shared-new", 18), _entry("only-b", 16), _entry("shared-old", 10)]
-    return Pair(SAMPLES[0], "CIN", "PIT", CUTOFF, a, b)
+    return Retrieval(SAMPLES[0], "CIN", "PIT", CUTOFF, {"a": a, "b": b})
 
 
 def _blocks(text: str) -> dict[str, list[str]]:
@@ -24,7 +24,7 @@ def _blocks(text: str) -> dict[str, list[str]]:
             current = line.strip("- ")
             blocks[current] = []
         elif current and line.strip():
-            blocks[current].append(line.split(": ", 1)[1])
+            blocks[current].append(line.split(": ", 1)[1] if ": " in line else line.strip("- "))
     return blocks
 
 
@@ -44,8 +44,22 @@ def test_shared_block_is_the_same_whichever_config_goes_first():
 
 
 def test_no_overlap_shows_none_in_the_shared_block():
-    pair = Pair(SAMPLES[0], "CIN", "PIT", CUTOFF, [_entry("x", 1)], [_entry("y", 2)])
+    pair = Retrieval(SAMPLES[0], "CIN", "PIT", CUTOFF, {"a": [_entry("x", 1)], "b": [_entry("y", 2)]})
 
     text = render_pair(pair, "a")
 
     assert "--- IN BOTH LISTS ---\n  - none" in text
+
+
+def test_several_lists_show_what_every_list_has_once_then_each_lists_own():
+    a = [_entry("all", 18), _entry("ab", 15)]
+    b = [_entry("ab", 15), _entry("all", 18), _entry("only-b", 12)]
+    c = [_entry("all", 18)]
+    retrieval = Retrieval(SAMPLES[0], "CIN", "PIT", CUTOFF, {"a": a, "b": b, "c": c})
+
+    blocks = _blocks(render_lists(retrieval, ["c", "a", "b"], ["LIST 1", "LIST 2", "LIST 3"]))
+
+    assert blocks["IN EVERY LIST"] == ["Title all"]
+    assert (blocks["LIST 1"], blocks["LIST 2"], blocks["LIST 3"]) == (["none"], ["Title ab"], ["Title ab", "Title only-b"])
+    assert not retrieval.identical
+    assert [e.doc_id for e in retrieval.union()] == ["all", "ab", "only-b"]

@@ -9,9 +9,9 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from evals.cli import add_config_args, load_configs
+from evals.cli import add_config_args, load_configs, override_data
 from evals.models import EvalSample, Judgment, RunMeta
-from evals.pairs import PICK, check_seasons, doc_ids, render_pair, retrieve_pair, winner
+from evals.pairs import PICK, check_seasons, doc_ids, render_pair, retrieve, winner
 from evals.run_store import RunStore, load_samples
 from evals.stats import win_rate_line
 from evals.tui import ask, read_key
@@ -21,10 +21,11 @@ from ffassistant.config import Config
 def summary_lines(judgments: list[Judgment], meta: RunMeta) -> list[str]:
     """Win counts, then A's win rate excluding ties with a Wilson 95% CI and sign test p."""
     counts = Counter("identical" if j.identical else j.winner for j in judgments)
+    a_name, b_name = meta.configs
     return [
         f"Results ({len(judgments)} judgments):",
-        f"  A ({meta.a_config}): {counts['a']} wins",
-        f"  B ({meta.b_config}): {counts['b']} wins",
+        f"  A ({a_name}): {counts['a']} wins",
+        f"  B ({b_name}): {counts['b']} wins",
         f"  ties: {counts['tie']}",
         f"  identical (auto-tied): {counts['identical']}",
         win_rate_line(counts["a"], counts["b"]),
@@ -58,14 +59,14 @@ class Comparison:
         return store.judgments()
 
     def _judge(self, sample: EvalSample, progress: str) -> Judgment | str | None:
-        pair = retrieve_pair(sample, self.cfg_a, self.cfg_b)
+        pair = retrieve(sample, {"a": self.cfg_a, "b": self.cfg_b})
         if pair is None:
             return None
         record = dict(
             gsis_id=sample.gsis_id,
             cutoff=pair.cutoff.isoformat(timespec="seconds"),
-            a=doc_ids(pair.a),
-            b=doc_ids(pair.b),
+            a=doc_ids(pair.lists["a"]),
+            b=doc_ids(pair.lists["b"]),
         )
         if pair.identical:
             return Judgment(**record, winner="tie")
@@ -85,7 +86,7 @@ def main() -> None:
     args = parser.parse_args()
 
     cfg_a, cfg_b = load_configs(args)
-    meta = RunMeta(samples=str(args.samples), a_config=str(args.a), b_config=str(args.b))
+    meta = RunMeta(samples=str(args.samples), configs=override_data(args))
     judgments = Comparison(cfg_a, cfg_b, meta).run(load_samples(args.samples), args.output)
 
     print()

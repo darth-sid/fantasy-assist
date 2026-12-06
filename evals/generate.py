@@ -12,7 +12,7 @@ import polars as pl
 from evals.models import EvalSample
 from evals.run_store import write_samples
 from ffassistant.clients.nflreadpy_client import load_player_stats, load_schedules
-from ffassistant.config import CONFIG_PATH, load_config
+from ffassistant.config import CONFIG_PATH, Config, load_config
 from ffassistant.resolution.roster import RosterPlayer, load_fantasy_roster
 
 def teams_playing(schedules: pl.DataFrame, week: int) -> set[str]:
@@ -81,6 +81,14 @@ def sample_players(
     return samples
 
 
+def draw_samples(cfg: Config, week: int, n: int, seed: int, min_ppg: float) -> list[EvalSample]:
+    """n players for week, weighted toward productive ones, pinned to now (their news is frozen there)."""
+    roster = load_fantasy_roster(cfg.season)
+    playing = teams_playing(load_schedules(cfg.season), week)
+    weights = player_weights(roster, load_player_stats(cfg.season), week, playing, min_ppg)
+    return sample_players(roster, weights, cfg.season, week, n, seed, datetime.now(timezone.utc))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m evals.generate")
     parser.add_argument("--week", type=int, required=True, help="target week every sample uses")
@@ -93,15 +101,7 @@ def main() -> None:
     parser.add_argument("-o", "--output", type=Path, required=True, help="samples JSONL to write")
     args = parser.parse_args()
 
-    cfg = load_config(args.config)
-    roster = load_fantasy_roster(cfg.season)
-    playing = teams_playing(load_schedules(cfg.season), args.week)
-    weights = player_weights(
-        roster, load_player_stats(cfg.season), args.week, playing, args.min_ppg
-    )
-    samples = sample_players(
-        roster, weights, cfg.season, args.week, args.n, args.seed, datetime.now(timezone.utc)
-    )
+    samples = draw_samples(load_config(args.config), args.week, args.n, args.seed, args.min_ppg)
 
     write_samples(args.output, samples)
     print(f"wrote {len(samples)} samples to {args.output}")

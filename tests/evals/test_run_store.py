@@ -4,7 +4,7 @@ from evals.models import Judgment, RunMeta
 from evals.run_store import RunStore, load_samples, write_samples
 from tests.evals.helpers import SAMPLES
 
-META = RunMeta(samples="s.jsonl", a_config="a.yaml", b_config="b.yaml")
+META = RunMeta(samples="s.jsonl", configs={"a.yaml": {}, "b.yaml": {}})
 
 
 def test_samples_round_trip(tmp_path):
@@ -29,7 +29,7 @@ def test_create_resumes_a_matching_run_and_refuses_another(tmp_path):
 
     assert RunStore.create(tmp_path / "run", META).meta == META
     with pytest.raises(ValueError, match="new run directory"):
-        RunStore.create(tmp_path / "run", META.model_copy(update={"b_config": "c.yaml"}))
+        RunStore.create(tmp_path / "run", META.model_copy(update={"configs": {"a.yaml": {}, "c.yaml": {}}}))
 
 
 def test_samples_come_from_the_file_meta_points_at(tmp_path):

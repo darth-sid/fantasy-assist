@@ -6,7 +6,8 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
-from evals.models import ApprovalJudgment, EvalSample, ItemAgreement, Judgment, PairLabels, RunMeta
+from evals.models import ApprovalJudgment, EvalSample, ItemAgreement, Judgment, RunMeta, SampleLabels
+from ffassistant.config import REPO_ROOT
 
 _META = "meta.json"
 _JUDGMENTS = "judgments.jsonl"
@@ -14,6 +15,8 @@ _LABELS = "labels.jsonl"
 _AGREEMENTS = "agreement.jsonl"
 _APPROVALS = "approval.jsonl"
 _BATCH = "batch_id"
+_SAMPLES = "samples.jsonl"
+RUNS_DIR = REPO_ROOT / "evals" / "runs"
 
 
 def _read_jsonl[T: BaseModel](path: Path, model: type[T]) -> list[T]:
@@ -29,6 +32,16 @@ def _append_jsonl(path: Path, records: list[BaseModel]) -> None:
         for record in records:
             out.write(record.model_dump_json() + "\n")
             out.flush()
+
+
+def spec_run_dir(spec_path: Path) -> Path:
+    """Where a spec's run lives: evals/runs/<spec file name>."""
+    return RUNS_DIR / spec_path.stem
+
+
+def samples_path(run_dir: Path) -> Path:
+    """The samples file a spec's run draws once and keeps beside its records."""
+    return run_dir / _SAMPLES
 
 
 def load_samples(path: Path) -> list[EvalSample]:
@@ -77,10 +90,10 @@ class RunStore:
     def append_judgments(self, records: list[Judgment]) -> None:
         _append_jsonl(self.dir / _JUDGMENTS, records)
 
-    def labels(self) -> list[PairLabels]:
-        return _read_jsonl(self.dir / _LABELS, PairLabels)
+    def labels(self) -> list[SampleLabels]:
+        return _read_jsonl(self.dir / _LABELS, SampleLabels)
 
-    def append_labels(self, records: list[PairLabels]) -> None:
+    def append_labels(self, records: list[SampleLabels]) -> None:
         _append_jsonl(self.dir / _LABELS, records)
 
     def agreements(self) -> list[ItemAgreement]:

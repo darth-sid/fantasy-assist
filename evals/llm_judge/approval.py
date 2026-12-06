@@ -1,4 +1,5 @@
-"""Human approval of a whole decision: see a pair, each item's label, and the scores before and after decay."""
+"""Human approval of a whole decision: see every config's list, each item's label, and the scores before
+and after decay."""
 
 from __future__ import annotations
 
@@ -15,11 +16,10 @@ from evals.llm_judge.scoring import (
     groups,
     load_scoring,
     redundant,
-    scored_winner,
     scores,
 )
-from evals.models import ApprovalJudgment, PairLabels, Side
-from evals.pairs import Pair, other, render_pair
+from evals.models import ApprovalJudgment, SampleLabels
+from evals.pairs import Retrieval, render_lists
 from evals.run_store import RunStore
 from evals.stats import wilson_interval
 from evals.tui import Prompt, ask
@@ -28,20 +28,23 @@ from ffassistant.config import CONFIG_PATH, load_config
 APPROVE = Prompt(keys={"y": "yes", "n": "no", "q": "quit"}, help="y acceptable   n not acceptable   q quit")
 
 
-def labels_text(labels: PairLabels, pair: Pair, first: Side, scoring: Scoring) -> str:
-    """Each item's label, side (in displayed terms), group, age, and value before and after decay,
-    then each list's total before and after decay, its redundant item count, and the decision."""
-    shown_as = {first: "FIRST", other(first): "SECOND", "tie": "tie"}
-    titles = {entry.doc_id: entry.title for entry in [*pair.a, *pair.b]}
-    in_a, in_b = set(labels.a), set(labels.b)
+def labels_text(labels: SampleLabels, retrieval: Retrieval, order: list[str], scoring: Scoring) -> str:
+    """Each item's label, which displayed lists have it, group, age, and value before and after decay,
+    then each list's totals before and after decay and redundant count, best first, and the best list.
+    order is the config names in displayed order (LIST 1, LIST 2, ...)."""
+    shown_as = {name: f"LIST {i}" for i, name in enumerate(order, 1)}
+    titles = {entry.doc_id: entry.title for entry in retrieval.union()}
+    holders = {
+        item.doc_id: [i for i, name in enumerate(order, 1) if item.doc_id in labels.lists[name]]
+        for item in labels.items
+    }
 
     def where(doc_id: str) -> str:
-        return "BOTH" if doc_id in in_a and doc_id in in_b else shown_as["a" if doc_id in in_a else "b"]
+        return "ALL" if len(holders[doc_id]) == len(order) else ",".join(map(str, holders[doc_id]))
 
-    # The same order as the pair above: shared items, then FIRST's, then SECOND's, newest first.
-    rank = {"BOTH": 0, "FIRST": 1, "SECOND": 2}
+    # Items every list has first (as shown above), then by the first list that has them, newest first.
     items = sorted(labels.items, key=lambda item: item.published_at, reverse=True)
-    items.sort(key=lambda item: rank[where(item.doc_id)])
+    items.sort(key=lambda item: (len(holders[item.doc_id]) != len(order), holders[item.doc_id][:1]))
 
     group = groups(labels.items)
     numbers: dict[str, int] = {}
@@ -57,36 +60,39 @@ def labels_text(labels: PairLabels, pair: Pair, first: Side, scoring: Scoring) -
         )
         lines.append(f"      {item.reason}")
 
-    raw = dict(zip(("a", "b"), scores(labels, scoring, decay=False)))
-    adjusted = dict(zip(("a", "b"), scores(labels, scoring)))
-    repeats = dict(zip(("a", "b"), redundant(labels)))
-    for side in (first, other(first)):
+    raw, adjusted, repeats = scores(labels, scoring, decay=False), scores(labels, scoring), redundant(labels)
+    ranked = sorted(order, key=lambda name: adjusted[name], reverse=True)
+    for name in ranked:
         lines.append(
-            f"{shown_as[side]}: raw_score={raw[side]:.2f} recency_adjusted={adjusted[side]:.2f} "
-            f"redundant={repeats[side]}"
+            f"{shown_as[name]}: raw_score={raw[name]:.2f} recency_adjusted={adjusted[name]:.2f} "
+            f"redundant={repeats[name]}"
         )
-    lines.append(f"Decision: {shown_as[scored_winner(labels, scoring)]}")
+    best = [name for name in ranked if adjusted[ranked[0]] - adjusted[name] <= scoring.tie_margin]
+    lines.append(f"Best: {', '.join(shown_as[name] for name in best)}" + (" (tied)" if len(best) > 1 else ""))
     return "\n".join(lines)
 
 
 @dataclass
 class ApprovalCheck(Review):
-    """Not blind: you see the judge's labels and the scores they give, with a random config first."""
+    """Not blind: you see the judge's labels and the scores they give, the lists in a random order."""
 
     name = "approval check"
 
     scoring: Scoring = field(kw_only=True)
 
-    def keys(self, labels: PairLabels) -> list[tuple[str, ...]]:
+    def keys(self, labels: SampleLabels) -> list[tuple[str, ...]]:
         return [(labels.gsis_id,)]
 
     def key(self, record: ApprovalJudgment) -> tuple[str, ...]:
         return (record.gsis_id,)
 
-    def ask(self, labels: PairLabels, key: tuple[str, ...], pair: Pair, title: str) -> ApprovalJudgment | None:
-        first = self.rng.choice(["a", "b"])
-        roster = "\n".join(pair.roster_lines)
-        body = f"{render_pair(pair, first)}\n\n{roster}\n\n{labels_text(labels, pair, first, self.scoring)}"
+    def ask(
+        self, labels: SampleLabels, key: tuple[str, ...], retrieval: Retrieval, title: str
+    ) -> ApprovalJudgment | None:
+        order = self.rng.sample(list(retrieval.lists), len(retrieval.lists))
+        listed = render_lists(retrieval, order, [f"LIST {i}" for i in range(1, len(order) + 1)])
+        roster = "\n".join(retrieval.roster_lines)
+        body = f"{listed}\n\n{roster}\n\n{labels_text(labels, retrieval, order, self.scoring)}"
         answer = ask(title, body, APPROVE, self.read_key)
         if answer == "quit":
             return None

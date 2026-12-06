@@ -8,8 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from evals.llm_judge.review import Review
-from evals.models import CATEGORIES, ItemAgreement, PairLabels
-from evals.pairs import Pair, render_items
+from evals.models import CATEGORIES, ItemAgreement, SampleLabels
+from evals.pairs import Retrieval, render_items
 from evals.run_store import RunStore
 from evals.stats import wilson_interval
 from evals.tui import Prompt, ask
@@ -25,22 +25,24 @@ _SHORT = {"player_role": "role", "own_offense": "offense", "opponent_defense": "
 
 @dataclass
 class AgreementCheck(Review):
-    """You pick each item's category blind, seeing it as the judge did. Only items in just one
-    list are drawn, since shared items cancel in scoring and can't change a winner."""
+    """You pick each item's category blind, seeing it as the judge did. Only items some list lacks are
+    drawn, since an item in every list cancels in scoring and can't change a winner."""
 
     name = "agreement check"
 
-    def keys(self, labels: PairLabels) -> list[tuple[str, ...]]:
-        unique = set(labels.a) ^ set(labels.b)
-        return [(labels.gsis_id, item.doc_id) for item in labels.items if item.doc_id in unique]
+    def keys(self, labels: SampleLabels) -> list[tuple[str, ...]]:
+        everywhere = set.intersection(*(set(ids) for ids in labels.lists.values()))
+        return [(labels.gsis_id, item.doc_id) for item in labels.items if item.doc_id not in everywhere]
 
     def key(self, record: ItemAgreement) -> tuple[str, ...]:
         return (record.gsis_id, record.doc_id)
 
-    def ask(self, labels: PairLabels, key: tuple[str, ...], pair: Pair, title: str) -> ItemAgreement | None:
+    def ask(
+        self, labels: SampleLabels, key: tuple[str, ...], retrieval: Retrieval, title: str
+    ) -> ItemAgreement | None:
         doc_id = key[1]
-        entry = next(e for e in [*pair.a, *pair.b] if e.doc_id == doc_id)
-        choice = ask(title, render_items(pair, [entry]), CATEGORY_PICK, self.read_key)
+        entry = next(e for e in retrieval.union() if e.doc_id == doc_id)
+        choice = ask(title, render_items(retrieval, [entry]), CATEGORY_PICK, self.read_key)
         if choice == "quit":
             return None
         return ItemAgreement(gsis_id=labels.gsis_id, doc_id=doc_id, human=choice)
@@ -52,7 +54,7 @@ class AgreementCheck(Review):
         store.append_agreements([record])
 
 
-def summary_lines(records: list[ItemAgreement], labels: list[PairLabels]) -> list[str]:
+def summary_lines(records: list[ItemAgreement], labels: list[SampleLabels]) -> list[str]:
     """Category agreement with a Wilson 95% CI, then counts of your category vs the judge's."""
     if not records:
         return ["No agreement judgments yet."]

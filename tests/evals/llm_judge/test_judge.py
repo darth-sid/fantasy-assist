@@ -16,15 +16,15 @@ from evals.llm_judge.judge import (
     label_agreement,
     recheck_lines,
 )
-from evals.models import ItemLabel, PairLabels, RunMeta
+from evals.models import ItemLabel, RunMeta, SampleLabels
 from ffassistant.clients.llm_client import LLMClient, StructuredResponse
 from ffassistant.ingest.store import NewsStore
 from tests.evals.helpers import CFG, CFG_B, SAMPLES, stub_retrieval
 from tests.evals.llm_judge.helpers import news_item
-from tests.helpers import with_news_dir
+from tests.helpers import with_news, with_news_dir
 
 META = RunMeta(
-    samples="s.jsonl", a_config="a.yaml", b_config="b.yaml", judge_model="judge-model", rubric_version=RUBRIC_VERSION
+    samples="s.jsonl", configs={"a": {}, "b": {}}, judge_model="judge-model", rubric_version=RUBRIC_VERSION
 )
 IDS = {"bm25": ["a-item", "shared"], "recency": ["shared", "b-item"]}
 
@@ -70,11 +70,11 @@ class FakeLabeler(LLMClient):
 def _run(monkeypatch, tmp_path, policy=by_title, ids=IDS, sync=False, run="run", meta=META):
     stub_retrieval(monkeypatch, ids)
     client = FakeLabeler(policy)
-    results = LLMJudge(CFG, CFG_B, meta, client).run(SAMPLES, tmp_path / run, sync=sync)
+    results = LLMJudge({"a": CFG, "b": CFG_B}, meta, client).run(SAMPLES, tmp_path / run, sync=sync)
     return results, client
 
 
-def test_one_request_per_pair_with_every_item_once(monkeypatch, tmp_path):
+def test_one_request_per_sample_with_every_item_once(monkeypatch, tmp_path):
     _, client = _run(monkeypatch, tmp_path)
 
     assert len(client.requests) == 2
@@ -128,14 +128,14 @@ def test_labels_are_stored_by_doc_id_with_same_as_converted(monkeypatch, tmp_pat
 
     assert [item.doc_id for item in record.items] == record.shown_order
     assert record.items[1].same_as_doc_id == record.shown_order[0]
-    assert (record.a, record.b) == (IDS["bm25"], IDS["recency"])
+    assert record.lists == {"a": IDS["bm25"], "b": IDS["recency"]}
     line = json.loads((tmp_path / "run" / "labels.jsonl").read_text().splitlines()[0])
-    assert set(line) == {"gsis_id", "cutoff", "a", "b", "shown_order", "items"}
+    assert set(line) == {"gsis_id", "cutoff", "lists", "shown_order", "items"}
     assert set(line["items"][0]) == {"doc_id", "published_at", "category", "same_as_doc_id", "reason"}
     assert line["items"][0]["published_at"] == "2026-11-18T15:00:00+00:00"  # from the item, never shown
 
 
-def test_identical_pairs_are_not_sent(monkeypatch, tmp_path):
+def test_samples_where_every_list_is_the_same_are_not_sent(monkeypatch, tmp_path):
     results, client = _run(monkeypatch, tmp_path, ids={"bm25": ["x"], "recency": ["x"]})
 
     assert client.requests == []
@@ -210,7 +210,7 @@ def _labels(shown, categories, same_as=None):
         ItemLabel(doc_id=d, published_at="p", category=c, same_as_doc_id=same_as.get(d), reason="r")
         for d, c in zip(shown, categories)
     ]
-    return PairLabels(gsis_id="x", cutoff="c", a=shown, b=[], shown_order=shown, items=items)
+    return SampleLabels(gsis_id="x", cutoff="c", lists={"a": shown, "b": []}, shown_order=shown, items=items)
 
 
 def test_label_agreement_counts_categories_and_item_pairs():
@@ -235,7 +235,7 @@ def _recheck_setup(monkeypatch, tmp_path):
         store.add_items([news_item(d) for d in ("a-item", "shared", "b-item")])
     cfg_a, cfg_b = with_news_dir(news_dir), with_news_dir(news_dir, CFG_B)
     stub_retrieval(monkeypatch, IDS)
-    LLMJudge(cfg_a, cfg_b, META, FakeLabeler(by_title)).run(SAMPLES, tmp_path / "run")
+    LLMJudge({"a": cfg_a, "b": cfg_b}, META, FakeLabeler(by_title)).run(SAMPLES, tmp_path / "run")
     return cfg_a, cfg_b
 
 
@@ -244,7 +244,9 @@ def test_recheck_relabels_with_a_fresh_shuffle_without_overwriting(monkeypatch, 
     before = (tmp_path / "run" / "labels.jsonl").read_text()
     client = FakeLabeler(by_title)
 
-    result = LLMJudge(cfg_a, cfg_b, META, client, rng=random.Random(1)).recheck(SAMPLES, tmp_path / "run", n=1)
+    result = LLMJudge({"a": cfg_a, "b": cfg_b}, META, client, rng=random.Random(1)).recheck(
+        SAMPLES, tmp_path / "run", n=1
+    )
 
     assert len(client.requests) == 1 and client.job_file is None
     assert (result.pairs, result.items, result.same_category) == (1, 3, 3)
@@ -258,7 +260,49 @@ def test_recheck_reports_disagreement(monkeypatch, tmp_path):
     def all_unrelated(items):
         return [ItemVerdict(id=i, category="unrelated", same_as=None, reason="r") for i, _ in items]
 
-    judge = LLMJudge(cfg_a, cfg_b, META, FakeLabeler(all_unrelated), rng=random.Random(0))
+    judge = LLMJudge({"a": cfg_a, "b": cfg_b}, META, FakeLabeler(all_unrelated), rng=random.Random(0))
     result = judge.recheck(SAMPLES, tmp_path / "run", n=5)
 
     assert (result.pairs, result.items, result.same_category) == (2, 6, 4)  # each pair's a-item changed
+
+
+def test_three_configs_are_labeled_in_one_call_over_their_union(monkeypatch, tmp_path):
+    ids = {"bm25": ["a-item", "shared"], "recency": ["shared", "b-item"], "dense": ["c-item"]}
+    stub_retrieval(monkeypatch, ids)
+    client = FakeLabeler(by_title)
+    cfgs = {"bm25": CFG, "recency": CFG_B, "dense": with_news(ranker="dense")}
+
+    [record, _] = LLMJudge(cfgs, META.model_copy(update={"configs": {n: {} for n in cfgs}}), client).run(
+        SAMPLES, tmp_path / "run"
+    )
+
+    assert len(client.requests) == 2  # one per sample, not per pair of configs
+    assert sorted(record.shown_order) == ["a-item", "b-item", "c-item", "shared"]
+    assert record.lists == ids
+
+
+def test_a_spec_run_draws_samples_once_then_labels_and_reports(monkeypatch, tmp_path, capsys):
+    import sys
+
+    import evals.llm_judge.judge as judge_module
+    import evals.run_store as run_store_module
+
+    spec = tmp_path / "rankers.yaml"
+    spec.write_text("week: 11\nrecheck: 0\nconfigs:\n  bm25: {news: {ranker: bm25}}\n  recency: {news: {ranker: recency}}\n")
+    stub_retrieval(monkeypatch, IDS)
+    drawn = []
+    monkeypatch.setattr(run_store_module, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(judge_module, "draw_samples", lambda cfg, week, n, seed, min_ppg: drawn.append(week) or SAMPLES)
+    monkeypatch.setattr(judge_module, "get_llm_client", lambda llm: FakeLabeler(by_title))
+    monkeypatch.setattr(sys, "argv", ["evals.llm_judge", str(spec)])
+
+    judge_module.main()
+    judge_module.main()  # resumes: same samples, nothing left to label
+
+    run = tmp_path / "runs" / "rankers"
+    assert drawn == [11]
+    assert (run / "samples.jsonl").exists() and len((run / "labels.jsonl").read_text().splitlines()) == 2
+    assert json.loads((run / "meta.json").read_text())["configs"] == {
+        "bm25": {"news": {"ranker": "bm25"}}, "recency": {"news": {"ranker": "recency"}}
+    }
+    assert "baseline bm25" in capsys.readouterr().out

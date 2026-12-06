@@ -1,4 +1,4 @@
-"""Shared loop for checking an LLM-labeled run by hand: draw random pairs or items, rebuild, ask."""
+"""Shared loop for checking an LLM-labeled run by hand: draw random samples or items, rebuild, ask."""
 
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ from typing import ClassVar
 
 from pydantic import BaseModel
 
-from evals.models import PairLabels
-from evals.pairs import Pair, rebuild_pair
+from evals.models import SampleLabels
+from evals.pairs import Retrieval, rebuild
 from evals.run_store import RunStore
 from evals.tui import read_key
 from ffassistant.config import Config
@@ -20,7 +20,7 @@ from ffassistant.config import Config
 
 @dataclass
 class Review(ABC):
-    """Draws a run's review units (pairs or items, per check) at random from its labeled pairs,
+    """Draws a run's review units (samples or items, per check) at random from its labeled samples,
     rebuilt from their recorded doc_ids, and asks about each until n are recorded; a rerun
     continues toward n, and q stops early. cfg supplies the news store."""
 
@@ -36,7 +36,7 @@ class Review(ABC):
             raise ValueError(f"{run_dir} is not an LLM-labeled run")
         samples = {s.gsis_id: s for s in store.samples()}
         done = {self.key(record) for record in self.load(store)}
-        # Identical pairs were never sent to the judge, so there's nothing to review.
+        # Samples whose lists were all the same were never sent to the judge, so there's nothing to review.
         pool = [
             (labels, key)
             for labels in store.labels()
@@ -46,17 +46,17 @@ class Review(ABC):
         ]
         self.rng.shuffle(pool)
 
-        pairs: dict[str, Pair | None] = {}
+        retrievals: dict[str, Retrieval | None] = {}
         recorded = len(done)
         for labels, key in pool:
             if recorded >= n:
                 break
-            if labels.gsis_id not in pairs:
-                pairs[labels.gsis_id] = rebuild_pair(samples[labels.gsis_id], labels.a, labels.b, self.cfg)
-            pair = pairs[labels.gsis_id]
-            if pair is None:
+            if labels.gsis_id not in retrievals:
+                retrievals[labels.gsis_id] = rebuild(samples[labels.gsis_id], labels.lists, self.cfg)
+            retrieval = retrievals[labels.gsis_id]
+            if retrieval is None:
                 continue
-            record = self.ask(labels, key, pair, f"{self.name} {recorded + 1}/{n}")
+            record = self.ask(labels, key, retrieval, f"{self.name} {recorded + 1}/{n}")
             if record is None:
                 break
             self.append(store, record)
@@ -64,15 +64,17 @@ class Review(ABC):
         return self.load(store)
 
     @abstractmethod
-    def keys(self, labels: PairLabels) -> list[tuple[str, ...]]:
-        """The units of a labeled pair this check asks about, as record keys."""
+    def keys(self, labels: SampleLabels) -> list[tuple[str, ...]]:
+        """The units of a labeled sample this check asks about, as record keys."""
 
     @abstractmethod
     def key(self, record: BaseModel) -> tuple[str, ...]:
         """The unit a stored record answers."""
 
     @abstractmethod
-    def ask(self, labels: PairLabels, key: tuple[str, ...], pair: Pair, title: str) -> BaseModel | None:
+    def ask(
+        self, labels: SampleLabels, key: tuple[str, ...], retrieval: Retrieval, title: str
+    ) -> BaseModel | None:
         """The record for one unit, or None if the user quit."""
 
     @abstractmethod

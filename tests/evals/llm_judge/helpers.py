@@ -1,7 +1,7 @@
 """Fixtures for checking an LLM-labeled run: a run directory with labels, samples, and stored news."""
 
 from evals.llm_judge.scoring import Scoring, Weights
-from evals.models import ItemLabel, PairLabels, RunMeta
+from evals.models import ItemLabel, RunMeta, SampleLabels
 from evals.run_store import RunStore, write_samples
 from ffassistant.ingest.models import NewsItem
 from ffassistant.ingest.store import NewsStore
@@ -23,15 +23,15 @@ def news_item(doc_id: str) -> NewsItem:
     )
 
 
-def labeled(sample, categories: dict[str, str], a=("a-item",), b=("b-item",)) -> PairLabels:
-    """A labeled pair whose items get the given categories (doc_id -> category)."""
+def labeled(sample, categories: dict[str, str], a=("a-item",), b=("b-item",), **more) -> SampleLabels:
+    """Labels for configs a and b (and any more, name=doc_ids) whose items get the given categories."""
     items = [
         ItemLabel(doc_id=d, published_at=NOW.isoformat(), category=c, same_as_doc_id=None, reason=f"why {d}")
         for d, c in categories.items()
     ]
-    return PairLabels(
-        gsis_id=sample.gsis_id, cutoff=NOW.isoformat(), a=list(a), b=list(b),
-        shown_order=list(categories), items=items,
+    lists = {"a": list(a), "b": list(b), **{name: list(ids) for name, ids in more.items()}}
+    return SampleLabels(
+        gsis_id=sample.gsis_id, cutoff=NOW.isoformat(), lists=lists, shown_order=list(categories), items=items,
     )
 
 
@@ -44,7 +44,7 @@ def llm_run(monkeypatch, tmp_path, labels, judge_model="m"):
     samples = tmp_path / "samples.jsonl"
     write_samples(samples, SAMPLES)
     run = tmp_path / "run"
-    meta = RunMeta(samples=str(samples), a_config="a.yaml", b_config="b.yaml", judge_model=judge_model)
+    meta = RunMeta(samples=str(samples), configs={"a": {}, "b": {}}, judge_model=judge_model)
     RunStore.create(run, meta).append_labels(labels)
     with NewsStore(tmp_path / "news") as news_store:
         news_store.add_items([news_item("a-item"), news_item("b-item")])

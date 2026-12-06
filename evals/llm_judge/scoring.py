@@ -8,7 +8,7 @@ from pathlib import Path
 import yaml
 from pydantic import BaseModel, ConfigDict
 
-from evals.models import ItemLabel, Outcome, PairLabels
+from evals.models import ItemLabel, SampleLabels
 
 SCORING_PATH = Path(__file__).resolve().parents[1] / "scoring.yaml"
 
@@ -59,27 +59,27 @@ def groups(items: list[ItemLabel]) -> dict[str, str]:
     return {doc_id: root(doc_id) for doc_id in parent}
 
 
-def age_days(labels: PairLabels, item: ItemLabel) -> float:
+def age_days(labels: SampleLabels, item: ItemLabel) -> float:
     """How long before the pair's cutoff the item was published, in days."""
     age = datetime.fromisoformat(labels.cutoff) - datetime.fromisoformat(item.published_at)
     return age.total_seconds() / 86400
 
 
-def redundant(labels: PairLabels) -> tuple[int, int]:
-    """(A, B): how many of each side's items repeat a same_as group already on that side."""
+def redundant(labels: SampleLabels) -> dict[str, int]:
+    """Config name -> how many of its items repeat a same_as group already in its list."""
     group = groups(labels.items)
+    return {
+        name: len(doc_ids) - len({group.get(doc_id, doc_id) for doc_id in doc_ids})
+        for name, doc_ids in labels.lists.items()
+    }
 
-    def side(doc_ids: list[str]) -> int:
-        return len(doc_ids) - len({group[doc_id] for doc_id in doc_ids})
 
-    return side(labels.a), side(labels.b)
-
-
-def scores(labels: PairLabels, scoring: Scoring, decay: bool = True) -> tuple[float, float]:
-    """(A, B): per side, the largest contribution among its items in each group, summed over groups,
-    plus redundancy_penalty per redundant item. decay=False scores items as if published at the cutoff."""
+def scores(labels: SampleLabels, scoring: Scoring, decay: bool = True) -> dict[str, float]:
+    """Config name -> the largest contribution among its items in each group, summed over groups, plus
+    redundancy_penalty per redundant item. decay=False scores items as if published at the cutoff;
+    every config scores 0 when nothing was labeled (every list the same)."""
     if labels.identical:
-        return 0.0, 0.0
+        return {name: 0.0 for name in labels.lists}
     group = groups(labels.items)
     value = {
         item.doc_id: contribution(item.category, age_days(labels, item) if decay else 0, scoring)
@@ -93,13 +93,18 @@ def scores(labels: PairLabels, scoring: Scoring, decay: bool = True) -> tuple[fl
             best[g] = max(best.get(g, value[doc_id]), value[doc_id])
         return sum(best.values())
 
-    penalty_a, penalty_b = (n * scoring.redundancy_penalty for n in redundant(labels))
-    return side(labels.a) + penalty_a, side(labels.b) + penalty_b
+    repeats = redundant(labels)
+    return {
+        name: side(doc_ids) + repeats[name] * scoring.redundancy_penalty for name, doc_ids in labels.lists.items()
+    }
 
 
-def scored_winner(labels: PairLabels, scoring: Scoring) -> Outcome:
-    """The higher-scoring config, or tie within tie_margin (always tie for identical sides)."""
-    score_a, score_b = scores(labels, scoring)
-    if labels.identical or abs(score_a - score_b) <= scoring.tie_margin:
+def scored_winner(labels: SampleLabels, first: str, second: str, scoring: Scoring) -> str:
+    """Which of two configs scored higher (its name), or "tie" within tie_margin or when their lists
+    are the same."""
+    if labels.lists[first] == labels.lists[second]:
         return "tie"
-    return "a" if score_a > score_b else "b"
+    score = scores(labels, scoring)
+    if abs(score[first] - score[second]) <= scoring.tie_margin:
+        return "tie"
+    return first if score[first] > score[second] else second

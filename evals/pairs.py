@@ -1,5 +1,5 @@
-"""One sample's news under configs A and B as two flat lists, retrieved live or rebuilt from doc_ids,
-plus the roster context (starters and usage) both judges see."""
+"""One sample's news under each config as a flat list, retrieved live or rebuilt from doc_ids, plus the
+roster context (starters and usage) every judge sees."""
 
 from __future__ import annotations
 
@@ -20,20 +20,24 @@ from ffassistant.resolution.models import ValidPlayer
 
 
 @dataclass
-class Pair:
-    """Both configs' news for one sample, plus the player header and roster context shown above it."""
+class Retrieval:
+    """Every config's news for one sample, by config name, plus the player header and roster context."""
 
     sample: EvalSample
     team: str
     opponent: str
     cutoff: datetime
-    a: list[NewsEntry]
-    b: list[NewsEntry]
+    lists: dict[str, list[NewsEntry]]
     roster_lines: list[str] = field(default_factory=list)  # starters and usage, as the answer sees them
 
     @property
     def identical(self) -> bool:
-        return doc_ids(self.a) == doc_ids(self.b)
+        """Every config retrieved the same items in the same order."""
+        return len({tuple(doc_ids(entries)) for entries in self.lists.values()}) == 1
+
+    def union(self) -> list[NewsEntry]:
+        """Every config's items, each once, in config then retrieved order."""
+        return list({e.doc_id: e for entries in self.lists.values() for e in entries}.values())
 
 
 def doc_ids(entries: list[NewsEntry]) -> list[str]:
@@ -70,40 +74,42 @@ def _flat(result: SourceResult[NewsData]) -> list[NewsEntry]:
     return [*result.data.player, *result.data.team, *result.data.opponent]
 
 
-def retrieve_pair(sample: EvalSample, cfg_a: Config, cfg_b: Config) -> Pair | None:
-    """Runs news() under both configs, frozen at the sample's as_of.
+def retrieve(sample: EvalSample, cfgs: dict[str, Config]) -> Retrieval | None:
+    """Runs news() under every config, frozen at the sample's as_of.
     None, with a printed reason, on a bye, no schedule, or a news error."""
-    context = _context(sample, cfg_a)
+    context = _context(sample, next(iter(cfgs.values())))
     if context is None:
         print(f"skipped {sample.full_name}: bye or schedule unavailable")
         return None
     ctx, opponent, cutoff = context
     as_of = datetime.fromisoformat(sample.as_of)
-    results = [news(ctx, opponent, cutoff, cfg, fetched_before=as_of) for cfg in (cfg_a, cfg_b)]
-    errors = [r.error for r in results if r.status == "error"]
+    results = {name: news(ctx, opponent, cutoff, cfg, fetched_before=as_of) for name, cfg in cfgs.items()}
+    errors = [r.error for r in results.values() if r.status == "error"]
     if errors:
         print(f"skipped {sample.full_name}: news failed to load: {errors[0]}")
         return None
-    roster = _roster_lines(ctx, opponent, cutoff)
-    return Pair(sample, ctx.team, opponent, cutoff, _flat(results[0]), _flat(results[1]), roster)
+    lists = {name: _flat(result) for name, result in results.items()}
+    return Retrieval(sample, ctx.team, opponent, cutoff, lists, _roster_lines(ctx, opponent, cutoff))
 
 
-def rebuild_pair(sample: EvalSample, a: list[str], b: list[str], cfg: Config) -> Pair | None:
-    """The pair exactly as judged, from recorded doc_ids; None, with a reason, if any is gone."""
+def rebuild(sample: EvalSample, lists: dict[str, list[str]], cfg: Config) -> Retrieval | None:
+    """The retrieval exactly as judged, from recorded doc_ids; None, with a reason, if any is gone."""
     context = _context(sample, cfg)
     if context is None:
         print(f"skipped {sample.full_name}: bye or schedule unavailable")
         return None
     ctx, opponent, cutoff = context
-    wanted = {*a, *b}
+    wanted = {doc_id for ids in lists.values() for doc_id in ids}
     with NewsStore(cfg.news_dir) as store:
         items = {item.doc_id: item for item in store.items(doc_ids=wanted)}
     if wanted - items.keys():
         print(f"skipped {sample.full_name}: a recorded item is missing from the news store")
         return None
-    entries = lambda ids: [news_entry(items[doc_id], cfg.news.max_summary_chars) for doc_id in ids]
-    roster = _roster_lines(ctx, opponent, cutoff)
-    return Pair(sample, ctx.team, opponent, cutoff, entries(a), entries(b), roster)
+    entries = {
+        name: [news_entry(items[doc_id], cfg.news.max_summary_chars) for doc_id in ids]
+        for name, ids in lists.items()
+    }
+    return Retrieval(sample, ctx.team, opponent, cutoff, entries, _roster_lines(ctx, opponent, cutoff))
 
 
 def _side_lines(label: str, entries: list[NewsEntry]) -> list[str]:
@@ -116,45 +122,40 @@ def _side_lines(label: str, entries: list[NewsEntry]) -> list[str]:
     return lines
 
 
-def render_pair(pair: Pair, first: Side) -> str:
-    """The text a judge (human or LLM) sees: the player header, the items both lists share
-    (once), then the items only FIRST has and only SECOND has."""
-    shared_ids = set(doc_ids(pair.a)) & set(doc_ids(pair.b))
+def render_lists(retrieval: Retrieval, order: list[str], labels: list[str]) -> str:
+    """The text a judge sees for several lists: the player header, the items every list has (once),
+    then each list's other items under its label (no config names)."""
+    shown = [retrieval.lists[name] for name in order]
+    shared_ids = set.intersection(*(set(doc_ids(entries)) for entries in shown))
     # Shared items in a fixed order, so the block reads the same whichever config goes first.
     shared = sorted(
-        (e for e in pair.a if e.doc_id in shared_ids), key=lambda e: e.published_at, reverse=True
+        (e for e in shown[0] if e.doc_id in shared_ids), key=lambda e: e.published_at, reverse=True
     )
-    only = {
-        side: [e for e in entries if e.doc_id not in shared_ids]
-        for side, entries in (("a", pair.a), ("b", pair.b))
-    }
-    sample = pair.sample
+    sample = retrieval.sample
     header = (
-        f"{sample.full_name} ({pair.team} {sample.position}), Week {sample.week} "
-        f"vs {pair.opponent}, news before {pair.cutoff:%Y-%m-%d %H:%M} UTC"
+        f"{sample.full_name} ({retrieval.team} {sample.position}), Week {sample.week} "
+        f"vs {retrieval.opponent}, news before {retrieval.cutoff:%Y-%m-%d %H:%M} UTC"
     )
-    return "\n".join(
-        [
-            header,
-            "",
-            *_side_lines("IN BOTH LISTS", shared),
-            "",
-            *_side_lines("FIRST", only[first]),
-            "",
-            *_side_lines("SECOND", only[other(first)]),
-        ]
-    )
+    lines = [header, "", *_side_lines("IN BOTH LISTS" if len(order) == 2 else "IN EVERY LIST", shared)]
+    for label, entries in zip(labels, shown):
+        lines += ["", *_side_lines(label, [e for e in entries if e.doc_id not in shared_ids])]
+    return "\n".join(lines)
 
 
-def render_items(pair: Pair, shown: list[NewsEntry]) -> str:
+def render_pair(retrieval: Retrieval, first: Side) -> str:
+    """Configs a and b as FIRST and SECOND, first as given: the human blind comparison's view."""
+    return render_lists(retrieval, [first, other(first)], ["FIRST", "SECOND"])
+
+
+def render_items(retrieval: Retrieval, shown: list[NewsEntry]) -> str:
     """Items as the LLM judge sees them: the player header, the roster context, then the items
     numbered, without dates or sides."""
-    sample = pair.sample
+    sample = retrieval.sample
     lines = [
-        f"{sample.full_name} ({pair.team} {sample.position}), Week {sample.week} vs {pair.opponent}",
+        f"{sample.full_name} ({retrieval.team} {sample.position}), Week {sample.week} vs {retrieval.opponent}",
         "",
-        *pair.roster_lines,
-        *([""] if pair.roster_lines else []),
+        *retrieval.roster_lines,
+        *([""] if retrieval.roster_lines else []),
     ]
     for i, entry in enumerate(shown, 1):
         text = f"{entry.title}. {entry.summary}" if entry.summary else entry.title

@@ -10,7 +10,7 @@ from ffassistant.answering.models import SourceResult
 from ffassistant.answering.sources.schedule import ScheduleData, ScheduleWeek
 from tests.evals.helpers import CFG, CFG_B, NOW, SAMPLES, stub_retrieval
 
-META = RunMeta(samples="s.jsonl", a_config="a.yaml", b_config="b.yaml")
+META = RunMeta(samples="s.jsonl", configs={"a.yaml": {}, "b.yaml": {}})
 
 
 def _comparison(keys: list[str], seed: int = 0, meta: RunMeta = META) -> Comparison:
@@ -24,7 +24,7 @@ def test_run_directory_holds_meta_once_and_judgments_without_configs(monkeypatch
     _comparison(keys=["left", "up"]).run(SAMPLES, tmp_path / "run")
 
     assert json.loads((tmp_path / "run" / "meta.json").read_text()) == {
-        "samples": "s.jsonl", "a_config": "a.yaml", "b_config": "b.yaml", "judge_model": None, "rubric_version": None,
+        "samples": "s.jsonl", "configs": {"a.yaml": {}, "b.yaml": {}}, "judge_model": None, "rubric_version": None,
     }
     line = json.loads((tmp_path / "run" / "judgments.jsonl").read_text().splitlines()[0])
     assert line == {
@@ -79,7 +79,7 @@ def test_run_of_other_configs_is_refused(monkeypatch, tmp_path):
     _comparison(keys=[]).run(SAMPLES, tmp_path / "run")
 
     with pytest.raises(ValueError, match="new run directory"):
-        _comparison(keys=[], meta=META.model_copy(update={"b_config": "c.yaml"})).run(SAMPLES, tmp_path / "run")
+        _comparison(keys=[], meta=META.model_copy(update={"configs": {"a.yaml": {}, "c.yaml": {}}})).run(SAMPLES, tmp_path / "run")
 
 
 def test_season_mismatch_is_refused(tmp_path):
