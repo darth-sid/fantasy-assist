@@ -113,7 +113,8 @@ the longest gap. Piped or with `NO_COLOR`, the marks are `█`, `·`, and `!`.
 
 Drawing a sample (`evals.generate`, or a spec's first run) also warns, without
 stopping, when the week's news window starts before the earliest item in the
-news store: the start of the window then has no collected news.
+news store (the start of the window then has no collected news), or when polls
+ran in under 80% of the window's slots (the share `evals.coverage` prints).
 
 **Re-indexing.** After changing the tagger or embedding model, or to pick up
 roster moves, re-tag and re-embed everything:

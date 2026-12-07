@@ -166,8 +166,9 @@ it (no shared contracts module).
 - `generate.py`: draws `ACT` players on teams playing that week, weighted by the square of
   their PPR points per game before it, never below `min_ppg`, without replacement; same seed,
   same players. Before samples are written (`generate`, and a spec run's first draw), it warns
-  if the week's news window starts before the earliest `fetched_at` in the store
-  (`news_window.py`, which also holds `week_window`, shared with `coverage`); it doesn't refuse.
+  if the week's news window starts before the earliest `fetched_at` in the store, or if polls
+  ran in under 80% of the window's 15-minute slots (`news_window.py`, which also holds
+  `week_window` and the slot count, shared with `coverage`); it never refuses.
 - `pairs.py` is what every judge sees: `retrieve` runs each config's news for a sample
   (frozen at its `as_of`), flattened into one list per config; it returns None (sample
   skipped, retried on rerun) on a bye, no schedule, or a news error. `render_lists` shows

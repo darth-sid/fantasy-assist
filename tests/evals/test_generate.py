@@ -85,9 +85,9 @@ def test_main_warns_about_news_coverage_before_writing_samples(monkeypatch, tmp_
 
     out = tmp_path / "s.jsonl"
     monkeypatch.setattr(generate_module, "draw_samples", lambda *a: [])
-    monkeypatch.setattr(generate_module, "news_coverage_warning", lambda cfg, week: f"warning: week {week}")
+    monkeypatch.setattr(generate_module, "news_coverage_warnings", lambda cfg, week: [f"warning: week {week}", "warning: polls"])
     monkeypatch.setattr(sys, "argv", ["evals.generate", "--week", "9", "-o", str(out)])
 
     generate_module.main()
 
-    assert "warning: week 9" in capsys.readouterr().out and out.exists()
+    assert "warning: week 9\nwarning: polls\n" in capsys.readouterr().out and out.exists()

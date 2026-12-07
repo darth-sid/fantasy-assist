@@ -16,7 +16,7 @@ from evals.generate import draw_samples
 from evals.llm_judge.report import report_lines
 from evals.llm_judge.scoring import groups, load_scoring
 from evals.core.models import CATEGORIES, Category, EvalSample, ItemLabel, RunMeta, SampleLabels
-from evals.core.news_window import news_coverage_warning
+from evals.core.news_window import news_coverage_warnings
 from evals.core.pairs import Retrieval, check_seasons, doc_ids, rebuild, render_items, retrieve
 from evals.core.provenance import git_state
 from evals.core.run_store import RunStore, load_samples, samples_path, spec_run_dir, write_samples
@@ -299,7 +299,7 @@ def main() -> None:
     # Drawn once and kept, so the run judges the same frozen players however often it's resumed.
     samples_file = samples_path(run_dir)
     if not samples_file.exists():
-        if warning := news_coverage_warning(base, spec.week):
+        for warning in news_coverage_warnings(base, spec.week):
             print(warning)
         write_samples(samples_file, draw_samples(base, spec.week, spec.n, spec.seed, spec.min_ppg))
     samples = load_samples(samples_file)

@@ -9,13 +9,12 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
-from evals.core.news_window import week_window
+from evals.core.news_window import SLOT, poll_coverage, week_window
 from ffassistant.clients.nflreadpy_client import get_current_week, load_schedules
 from ffassistant.config import CONFIG_PATH, load_config
 from ffassistant.ingest.models import PollRecord
 from ffassistant.ingest.poll_log import read_polls
 
-SLOT = timedelta(minutes=15)
 HOUR = timedelta(hours=1)
 _DAY = "%a %m-%d"
 RAN, SATURATED = "ran", "saturated"  # a slot's state; None = no poll ran in it
@@ -105,14 +104,13 @@ def _local(at: datetime, tz: tzinfo) -> str:
 
 
 def summary_lines(polls: list[PollRecord], start: datetime, end: datetime, tz: tzinfo) -> list[str]:
-    known_from = max(start, _at(polls[0])) if polls else end
+    known_from, ran, slots = poll_coverage(polls, start, end)
     inside = [r for r in polls if known_from <= _at(r) < end]
     lines = []
     if known_from > start:
         lines.append(f"no poll records before {_local(known_from, tz)}; earlier hours are blank")
-    slots = int((end - known_from) / SLOT)
-    share = f" ({len(inside) / slots:.0%})" if slots else ""
-    lines.append(f"polls: {len(inside)} of {slots} slots ran{share}")
+    share = f" ({ran / slots:.0%})" if slots else ""
+    lines.append(f"polls: {ran} of {slots} slots ran{share}")
     times = [known_from, *(_at(r) for r in inside), end]
     gap_start, gap_end = max(zip(times, times[1:]), key=lambda pair: pair[1] - pair[0])
     lines.append(
