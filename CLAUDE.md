@@ -733,10 +733,11 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
   range runs from the earliest cutoff minus the window to the latest cutoff;
   week defaults to `get_current_week()` and the window to
   `news.lookback_days`, the answer's own lookback. Prints a day x hour grid in local
-  time from `read_polls` (cell = polls in the hour, 0 to 4, as 256-color
-  blocks red to green on a terminal, `·░▒▓█` shading otherwise or with
-  `NO_COLOR`; `!` (bold magenta in color) = a saturated feed; blank = outside the range or before the first record),
-  then the share of 15-minute slots that ran (counted from the first record),
+  time from `read_polls`, one mark per 15-minute slot in time order, four
+  per hour (`Hour.slots`, by `minute // 15`): on a terminal a `█` colored
+  green (ran), amber (ran with a saturated feed), or red (no poll); piped or
+  with `NO_COLOR`, `█` / `!` / `·`. Blank = outside the range or before the
+  first record. Below it, the share of 15-minute slots that ran (counted from the first record),
   the longest gap, and saturated polls per feed.
 - `evals/llm_judge/` is a package: `judge.py` (run as `python -m
   evals.llm_judge`, via `__main__.py`), `scoring.py`, `report.py`,

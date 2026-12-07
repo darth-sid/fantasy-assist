@@ -5,7 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
@@ -19,21 +19,26 @@ from ffassistant.ingest.poll_log import read_polls
 
 SLOT = timedelta(minutes=15)
 HOUR = timedelta(hours=1)
-_SHADES = "·░▒▓█"  # polls in the hour: 0, 1, 2, 3, 4 or more
-# The same counts as 256-color blocks, red (none ran) through green (all four).
-_COLORS = (196, 208, 220, 112, 34)
-_MISS = "\033[1;95m!\033[0m"  # bold magenta
-
-
-def _paint(text: str, color: int) -> str:
-    return f"\033[38;5;{color}m{text}\033[0m"
 _DAY = "%a %m-%d"
+RAN, SATURATED = "ran", "saturated"  # a slot's state; None = no poll ran in it
+# One sliver per 15-minute slot, in time order, four per hour.
+_SLIVER = "█"
+_COLORS = {RAN: 34, SATURATED: 214, None: 196}  # green, amber, red (256-color)
+_PLAIN = {RAN: "█", SATURATED: "!", None: "·"}  # without color
 
 
 @dataclass
 class Hour:
-    polls: int = 0
-    saturated: bool = False  # a feed listed only new items, so older ones likely went unseen
+    slots: list[str | None] = field(default_factory=lambda: [None] * 4)
+
+    @property
+    def polls(self) -> int:
+        return sum(slot is not None for slot in self.slots)
+
+    @property
+    def saturated(self) -> bool:
+        """A feed listed only new items, so older ones likely went unseen."""
+        return SATURATED in self.slots
 
 
 def week_window(schedules: pl.DataFrame, week: int, window_days: int, now: datetime) -> tuple[datetime, datetime]:
@@ -54,7 +59,7 @@ def _at(record: PollRecord) -> datetime:
 
 
 def hours(polls: list[PollRecord], start: datetime, end: datetime, tz: tzinfo) -> dict[datetime, Hour]:
-    """Local hour start -> the polls in it, for every hour overlapping [start, end)."""
+    """Local hour start -> which of its 15-minute slots had a poll, for every hour overlapping [start, end)."""
     first = start.astimezone(tz).replace(minute=0, second=0, microsecond=0)
     grid = {}
     hour = first
@@ -64,41 +69,47 @@ def hours(polls: list[PollRecord], start: datetime, end: datetime, tz: tzinfo) -
     for record in polls:
         at = _at(record)
         if start <= at < end:
-            cell = grid[at.astimezone(tz).replace(minute=0, second=0, microsecond=0)]
-            cell.polls += 1
-            cell.saturated |= any(feed.saturated for feed in record.feeds.values())
+            local = at.astimezone(tz)
+            cell = grid[local.replace(minute=0, second=0, microsecond=0)]
+            slot = local.minute // 15
+            if any(feed.saturated for feed in record.feeds.values()):
+                cell.slots[slot] = SATURATED
+            elif cell.slots[slot] is None:
+                cell.slots[slot] = RAN
     return grid
 
 
+def _slot(state: str | None, color: bool) -> str:
+    if not color:
+        return _PLAIN[state]
+    return f"\033[38;5;{_COLORS[state]}m{_SLIVER}\033[0m"
+
+
 def _cell(hour: datetime, cell: Hour, known_from: datetime, end: datetime, color: bool) -> str:
-    if hour + HOUR <= known_from or hour >= end:
-        return "  "
-    level = min(cell.polls, len(_SHADES) - 1)
-    if color:
-        block = _paint("█", _COLORS[level])
-        return block + (_MISS if cell.saturated else block)
-    shade = _SHADES[level]
-    return shade + ("!" if cell.saturated else shade)
+    """The hour's four slots in order; a slot outside [known_from, end) is blank."""
+    utc = hour.astimezone(timezone.utc)
+    return "".join(
+        _slot(state, color) if known_from < utc + (i + 1) * SLOT and utc + i * SLOT < end else " "
+        for i, state in enumerate(cell.slots)
+    )
 
 
 def _legend(color: bool) -> str:
-    if color:
-        levels = "  ".join(f"{_paint('██', c)} {n}" for n, c in enumerate(_COLORS))
-        miss = _MISS
-    else:
-        levels = "  ".join(f"{shade} {n}" for n, shade in enumerate(_SHADES))
-        miss = "!"
-    return f"{levels} polls in the hour (4 = every slot); {miss} a feed listed only new items"
+    ran, saturated, missed = (_slot(state, color) for state in (RAN, SATURATED, None))
+    return (
+        f"one mark per 15-minute slot: {ran} poll ran  {saturated} ran, but a feed listed only new "
+        f"items (older ones likely missed)  {missed} no poll"
+    )
 
 
 def grid_lines(grid: dict[datetime, Hour], known_from: datetime, end: datetime, color: bool = False) -> list[str]:
-    header = [" "] * 48
-    for h in range(0, 24, 3):
-        header[h * 2 : h * 2 + 2] = f"{h:02d}"
-    lines = [" " * 11 + "".join(header)]
+    header = [" "] * 96
+    for h in range(0, 24, 2):
+        header[h * 4 : h * 4 + 2] = f"{h:02d}"
+    lines = [" " * 11 + "".join(header).rstrip()]
     days: dict[str, list[str]] = {}
     for hour, cell in grid.items():
-        row = days.setdefault(hour.strftime(_DAY), ["  "] * 24)
+        row = days.setdefault(hour.strftime(_DAY), ["    "] * 24)
         row[hour.hour] = _cell(hour, cell, known_from, end, color)
     lines += [f"{day:<11}{''.join(row)}" for day, row in days.items()]
     return lines

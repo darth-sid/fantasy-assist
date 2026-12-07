@@ -105,9 +105,11 @@ python -m evals.coverage [--week 12] [--days 7]
 
 It prints a day x hour grid (local time) of the polls that ran in that week's
 news window (`news.lookback_days` days before each game's cutoff, as the
-answer reads; `--days` overrides it, and week defaults to the current one), colored red (none ran) to green (all four) by polls per hour, with `!` where a feed listed only new items
-(older ones were likely missed), then the share of 15-minute slots that ran
-and the longest gap.
+answer reads; `--days` overrides it, and week defaults to the current one).
+Each 15-minute slot is one mark, in time order (four per hour): green where a
+poll ran, red where none did, amber where one ran but a feed listed only new
+items (older ones were likely missed). Then the share of slots that ran and
+the longest gap. Piped or with `NO_COLOR`, the marks are `█`, `·`, and `!`.
 
 **Re-indexing.** After changing the tagger or embedding model, or to pick up
 roster moves, re-tag and re-embed everything:
