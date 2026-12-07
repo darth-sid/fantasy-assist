@@ -6,6 +6,7 @@
 SPEC ?=
 # How many items (agreement) or players (approval) to review.
 CHECK_N ?= 20
+# Scoring files; make report adds a sensitivity table when given several (SCORING="a.yaml b.yaml").
 SCORING ?= evals/data/scoring.yaml
 # SYNC=1 makes concurrent calls instead of a Message Batch.
 SYNC ?=
@@ -23,10 +24,10 @@ eval:
 	$(PY) -m evals.llm_judge evals/data/specs/$(SPEC).yaml $(if $(SYNC),--sync)
 
 report:
-	$(PY) -m evals.llm_judge.report $(RUN) --scoring $(SCORING) $(if $(FULL),--full)
+	$(PY) -m evals.llm_judge.report $(RUN) $(foreach file,$(SCORING),--scoring $(file)) $(if $(FULL),--full)
 
 agreement:
 	$(PY) -m evals.llm_judge.agreement $(RUN) -n $(CHECK_N)
 
 approval:
-	$(PY) -m evals.llm_judge.approval $(RUN) -n $(CHECK_N) --scoring $(SCORING)
+	$(PY) -m evals.llm_judge.approval $(RUN) -n $(CHECK_N) --scoring $(firstword $(SCORING))

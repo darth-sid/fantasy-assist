@@ -79,15 +79,48 @@ def report_lines(labels: list[SampleLabels], meta: RunMeta, scoring: Scoring, fu
     return lines
 
 
+def sensitivity_lines(labels: list[SampleLabels], meta: RunMeta, scorings: dict[str, Scoring]) -> list[str]:
+    """Each config but the baseline under every scoring file: its win rate against the baseline
+    excluding ties, and its mean score over the labeled samples."""
+    names = list(meta.configs)
+    baseline = names[0]
+    judged = [record for record in labels if not record.identical]
+    cells: dict[str, dict[str, str]] = {name: {} for name in names[1:]}
+    for column, scoring in scorings.items():
+        for name in names[1:]:
+            counts = _outcomes(labels, name, baseline, scoring)
+            decisive = counts[name] + counts[baseline]
+            rate = f"{counts[name] / decisive:.0%} of {decisive}" if decisive else "no decisive"
+            mean = statistics.fmean(scores(record, scoring)[name] for record in judged) if judged else float("nan")
+            cells[name][column] = f"{rate}, mean {mean:.2f}"
+    label_width = max(len(name) for name in names[1:])
+    widths = {column: max(len(column), *(len(row[column]) for row in cells.values())) for column in scorings}
+    lines = [f"Sensitivity to scoring (win rate against {baseline} excluding ties, mean score):"]
+    lines.append("  " + " " * label_width + "".join(f"  {column:<{widths[column]}}" for column in scorings))
+    for name, row in cells.items():
+        lines.append(f"  {name:<{label_width}}" + "".join(f"  {row[column]:<{widths[column]}}" for column in scorings))
+    return lines
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m evals.llm_judge.report")
     parser.add_argument("run", type=Path, help="run directory from evals.llm_judge")
-    parser.add_argument("--scoring", type=Path, default=SCORING_PATH, help="scoring file")
+    parser.add_argument(
+        "--scoring", type=Path, action="append",
+        help="scoring file (default: evals/data/scoring.yaml); repeat it to add a sensitivity table, "
+        "with the report itself from the first",
+    )
     parser.add_argument("--full", action="store_true", help="every pair of configs, not just each against the first")
     args = parser.parse_args()
 
     store = RunStore.open(args.run)
-    print("\n".join(report_lines(store.labels(), store.meta, load_scoring(args.scoring), args.full)))
+    paths = args.scoring or [SCORING_PATH]
+    scorings = {path.name: load_scoring(path) for path in paths}
+    labels = store.labels()
+    lines = report_lines(labels, store.meta, scorings[paths[0].name], args.full)
+    if len(paths) > 1:
+        lines += ["", *sensitivity_lines(labels, store.meta, scorings)]
+    print("\n".join(lines))
 
 
 if __name__ == "__main__":

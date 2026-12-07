@@ -184,6 +184,7 @@ make eval SPEC=rankers                 # draw players once, label, report, reche
 make report SPEC=rankers               # rescore the same labels, no LLM calls
 make report SPEC=rankers FULL=1        # every pair of configs, not just each vs the baseline
 make report SPEC=rankers SCORING=my.yaml
+make report SPEC=rankers SCORING="evals/data/scoring.yaml my.yaml"   # plus a sensitivity table
 make agreement SPEC=rankers            # you label items blind, compared with the judge
 make approval SPEC=rankers             # you review whole decisions
 ```
@@ -202,8 +203,11 @@ config with the baseline (wins, losses, ties, the win rate with a 95%
 interval, sign-test p-value, and the Holm-adjusted p-value across the report's
 comparisons), shows each config's score distribution
 (mean, median, middle half, range), and how many items of each category each
-config retrieved. Changing a spec's configs means a new spec name; a run
-refuses to resume with different configs.
+config retrieved. With several scoring files, the report (from the first) is
+followed by a table of each config's win rate against the baseline excluding
+ties and its mean score under every file, to show whether the result depends on
+the weights. Changing a spec's configs means a new spec name; a run refuses to
+resume with different configs.
 
 The hand checks narrow down a wrong outcome:
 
@@ -219,7 +223,7 @@ The same steps without make:
 
 ```bash
 python -m evals.llm_judge evals/data/specs/rankers.yaml [--sync]
-python -m evals.llm_judge.report evals/data/runs/rankers [--scoring my.yaml] [--full]
+python -m evals.llm_judge.report evals/data/runs/rankers [--scoring my.yaml [--scoring other.yaml]] [--full]
 python -m evals.llm_judge.agreement evals/data/runs/rankers -n 20
 python -m evals.llm_judge.approval evals/data/runs/rankers -n 20 [--scoring my.yaml]
 ```

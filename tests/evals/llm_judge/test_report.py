@@ -1,5 +1,5 @@
 from evals.core.models import RunMeta
-from evals.llm_judge.report import report_lines
+from evals.llm_judge.report import report_lines, sensitivity_lines
 from tests.evals.helpers import SAMPLES
 from tests.evals.llm_judge.helpers import A_WINS, SCORING, labeled
 
@@ -94,3 +94,15 @@ def test_note_counts_every_pair_with_full():
 
 def test_a_single_comparison_note_is_singular():
     assert "  p-values are Holm-adjusted across 1 comparison" in report_lines([labeled(SAMPLES[0], A_WINS)], META, SCORING)
+
+
+def test_sensitivity_table_has_a_column_per_scoring_file():
+    labels = [labeled(SAMPLES[0], {"a-item": "game_context", "b-item": "unrelated"})]
+    flipped = SCORING.model_copy(update={"weights": SCORING.weights.model_copy(update={"unrelated": 2})})
+
+    lines = sensitivity_lines(labels, META, {"scoring.yaml": SCORING, "alt.yaml": flipped})
+
+    assert lines[0] == "Sensitivity to scoring (win rate against a excluding ties, mean score):"
+    assert lines[1].split() == ["scoring.yaml", "alt.yaml"]
+    assert lines[2].split() == ["b", "0%", "of", "1,", "mean", "-0.50", "100%", "of", "1,", "mean", "2.00"]
+    assert len(lines) == 3  # the baseline has no row

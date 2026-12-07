@@ -185,7 +185,8 @@ it (no shared contracts module).
     within `tie_margin`.
   - `report.py`: each config against the baseline (or every pair), win rates with a Wilson
     interval, exact sign test, and Holm-adjusted p-values across the report's comparisons
-    (`core/stats.py`, stdlib only), score distributions, and category counts per config.
+    (`core/stats.py`, stdlib only), score distributions, and category counts per config. A
+    repeated `--scoring` adds a table of each config's win rate and mean score per scoring file.
   - `agreement.py` (blind, per item, drawn only from items some list lacks) and
     `approval.py` (per player, every list with labels and scores) are the hand checks on
     the judge, sharing `review.py`: units are rebuilt from recorded doc_ids (skipped if an
