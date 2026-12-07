@@ -76,3 +76,18 @@ def test_unweighted_players_are_never_drawn():
 def test_more_samples_than_eligible_players_raises():
     with pytest.raises(ValueError, match="only 1"):
         sample_players(ROSTER, {"a": 1.0}, 2026, 11, n=2, seed=0, as_of=AS_OF)
+
+
+def test_main_warns_about_news_coverage_before_writing_samples(monkeypatch, tmp_path, capsys):
+    import sys
+
+    import evals.generate as generate_module
+
+    out = tmp_path / "s.jsonl"
+    monkeypatch.setattr(generate_module, "draw_samples", lambda *a: [])
+    monkeypatch.setattr(generate_module, "news_coverage_warning", lambda cfg, week: f"warning: week {week}")
+    monkeypatch.setattr(sys, "argv", ["evals.generate", "--week", "9", "-o", str(out)])
+
+    generate_module.main()
+
+    assert "warning: week 9" in capsys.readouterr().out and out.exists()

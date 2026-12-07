@@ -9,9 +9,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 
-import polars as pl
-
-from ffassistant.answering.sources.schedule import kickoff
+from evals.core.news_window import week_window
 from ffassistant.clients.nflreadpy_client import get_current_week, load_schedules
 from ffassistant.config import CONFIG_PATH, load_config
 from ffassistant.ingest.models import PollRecord
@@ -39,19 +37,6 @@ class Hour:
     def saturated(self) -> bool:
         """A feed listed only new items, so older ones likely went unseen."""
         return SATURATED in self.slots
-
-
-def week_window(schedules: pl.DataFrame, week: int, window_days: int, now: datetime) -> tuple[datetime, datetime]:
-    """Every team's news window for the week together: cutoff = min(now, kickoff) per game, from the
-    earliest cutoff minus the window to the latest cutoff."""
-    games = schedules.filter((pl.col("game_type") == "REG") & (pl.col("week") == week))
-    if games.is_empty():
-        raise ValueError(f"no regular-season games in week {week}")
-    cutoffs = [
-        min(now, datetime.fromisoformat(kickoff(day, time)))
-        for day, time in zip(games["gameday"], games["gametime"])
-    ]
-    return min(cutoffs) - timedelta(days=window_days), max(cutoffs)
 
 
 def _at(record: PollRecord) -> datetime:

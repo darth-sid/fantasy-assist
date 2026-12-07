@@ -1,44 +1,13 @@
 from datetime import datetime, timedelta, timezone
 
-import polars as pl
-import pytest
-
-from evals.coverage import coverage_lines, hours, summary_lines, week_window
+from evals.coverage import coverage_lines, hours, summary_lines
 from ffassistant.ingest.models import FeedPoll, IndexRun, PollRecord
 
 UTC = timezone.utc
-# Week 12: Thursday 20:15 ET and Monday 20:15 ET games, plus a week 13 game.
-SCHEDULES = pl.DataFrame(
-    {
-        "game_type": ["REG", "REG", "REG"],
-        "week": [12, 12, 13],
-        "gameday": ["2026-11-26", "2026-11-30", "2026-12-03"],
-        "gametime": ["20:15", "20:15", "20:15"],
-    }
-)
-THU = datetime(2026, 11, 27, 1, 15, tzinfo=UTC)
-MON = datetime(2026, 12, 1, 1, 15, tzinfo=UTC)
 
 
 def _poll(at: datetime, **feeds: FeedPoll) -> PollRecord:
     return PollRecord(at=at.isoformat(timespec="seconds"), feeds=feeds or {"rotowire": FeedPoll(fetched=5, new=1)}, index=IndexRun())
-
-
-def test_window_spans_every_games_cutoff_minus_the_window():
-    start, end = week_window(SCHEDULES, 12, 14, now=datetime(2026, 12, 7, tzinfo=UTC))
-
-    assert (start, end) == (THU - timedelta(days=14), MON)
-
-
-def test_window_before_kickoff_ends_now():
-    now = datetime(2026, 11, 29, tzinfo=UTC)
-
-    assert week_window(SCHEDULES, 12, 14, now) == (THU - timedelta(days=14), now)
-
-
-def test_week_without_games_raises():
-    with pytest.raises(ValueError, match="week 3"):
-        week_window(SCHEDULES, 3, 14, datetime(2026, 12, 7, tzinfo=UTC))
 
 
 def test_hours_count_polls_and_flag_feeds_that_listed_only_new_items():

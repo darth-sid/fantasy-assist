@@ -150,7 +150,7 @@ it (no shared contracts module).
 
 **Evals, `evals/`** (offline): commands at the top (`generate`, `compare`, `coverage`, the
 `llm_judge/` package), shared modules in `evals/core/` (`models`, `pairs`, `run_store`,
-`spec`, `stats`, `tui`, `cli`), and data in `evals/data/` (`configs/` override files,
+`spec`, `stats`, `tui`, `cli`, `provenance`, `news_window`), and data in `evals/data/` (`configs/` override files,
 `specs/`, `scoring.yaml`, gitignored `runs/`). No tool imports another.
 - A spec (`evals/data/specs/<name>.yaml`) names a week, draw, recheck count, and configs
   (override files or inline overrides; the first is the baseline). Its run is
@@ -165,7 +165,9 @@ it (no shared contracts module).
   without asking.
 - `generate.py`: draws `ACT` players on teams playing that week, weighted by the square of
   their PPR points per game before it, never below `min_ppg`, without replacement; same seed,
-  same players.
+  same players. Before samples are written (`generate`, and a spec run's first draw), it warns
+  if the week's news window starts before the earliest `fetched_at` in the store
+  (`news_window.py`, which also holds `week_window`, shared with `coverage`); it doesn't refuse.
 - `pairs.py` is what every judge sees: `retrieve` runs each config's news for a sample
   (frozen at its `as_of`), flattened into one list per config; it returns None (sample
   skipped, retried on rerun) on a bye, no schedule, or a news error. `render_lists` shows

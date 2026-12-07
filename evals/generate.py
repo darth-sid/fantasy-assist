@@ -10,6 +10,7 @@ from pathlib import Path
 import polars as pl
 
 from evals.core.models import EvalSample
+from evals.core.news_window import news_coverage_warning
 from evals.core.run_store import write_samples
 from ffassistant.clients.nflreadpy_client import load_player_stats, load_schedules
 from ffassistant.config import CONFIG_PATH, Config, load_config
@@ -101,8 +102,11 @@ def main() -> None:
     parser.add_argument("-o", "--output", type=Path, required=True, help="samples JSONL to write")
     args = parser.parse_args()
 
-    samples = draw_samples(load_config(args.config), args.week, args.n, args.seed, args.min_ppg)
+    cfg = load_config(args.config)
+    samples = draw_samples(cfg, args.week, args.n, args.seed, args.min_ppg)
 
+    if warning := news_coverage_warning(cfg, args.week):
+        print(warning)
     write_samples(args.output, samples)
     print(f"wrote {len(samples)} samples to {args.output}")
 
