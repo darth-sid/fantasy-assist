@@ -726,12 +726,13 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
   paths, then A's win rate excluding ties and identicals with a Wilson 95%
   interval and a two-sided exact sign test p-value (`evals/core/stats.py`:
   `wilson_interval`, `sign_test`; stdlib only).
-- `evals/coverage.py` (`python -m evals.coverage [--week W] [--days 14]
+- `evals/coverage.py` (`python -m evals.coverage [--week W] [--days N]
   [--config path]`): which polls ran in the news a week's samples read, to
   pick weeks worth sampling. `week_window(schedules, week, window_days,
   now)`: per game, cutoff = `min(now, kickoff)` (`schedule.kickoff`), and the
   range runs from the earliest cutoff minus the window to the latest cutoff;
-  week defaults to `get_current_week()`. Prints a day x hour grid in local
+  week defaults to `get_current_week()` and the window to
+  `news.lookback_days`, the answer's own lookback. Prints a day x hour grid in local
   time from `read_polls` (cell = polls in the hour, 0 to 4, as 256-color
   blocks red to green on a terminal, `·░▒▓█` shading otherwise or with
   `NO_COLOR`; `!` (bold magenta in color) = a saturated feed; blank = outside the range or before the first record),
@@ -1483,3 +1484,5 @@ The **body is authoritative** (current state); the log is provenance.
   feed's items were all new, i.e. news was likely lost while the machine
   slept. Lives in `evals/` since it needs the schedule's kickoffs
   (`schedule._kickoff` made public as `kickoff`).
+- 2026-12-07 — The coverage window defaults to `news.lookback_days`, so it
+  matches what the answer reads and follows the config; `--days` overrides it.

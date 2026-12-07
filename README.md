@@ -100,12 +100,12 @@ only lists its last few updates, so a gap can lose news for good. To see how
 well the news an eval week reads was collected:
 
 ```bash
-python -m evals.coverage [--week 12] [--days 14]
+python -m evals.coverage [--week 12] [--days 7]
 ```
 
 It prints a day x hour grid (local time) of the polls that ran in that week's
-news window (14 days before each game's cutoff; week defaults to the current
-one), colored red (none ran) to green (all four) by polls per hour, with `!` where a feed listed only new items
+news window (`news.lookback_days` days before each game's cutoff, as the
+answer reads; `--days` overrides it, and week defaults to the current one), colored red (none ran) to green (all four) by polls per hour, with `!` where a feed listed only new items
 (older ones were likely missed), then the share of 15-minute slots that ran
 and the longest gap.
 

@@ -159,16 +159,17 @@ def coverage_lines(
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m evals.coverage", description=__doc__)
     parser.add_argument("--week", type=int, help="eval week (default: the current or upcoming week)")
-    parser.add_argument("--days", type=int, default=14, help="days of news before each cutoff")
+    parser.add_argument("--days", type=int, help="days of news before each cutoff (default: news.lookback_days)")
     parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="config file to use")
     args = parser.parse_args()
 
     cfg = load_config(args.config)
     week = args.week or get_current_week()
+    days = args.days or cfg.news.lookback_days
     tz = datetime.now().astimezone().tzinfo
-    start, end = week_window(load_schedules(cfg.season), week, args.days, datetime.now(timezone.utc))
+    start, end = week_window(load_schedules(cfg.season), week, days, datetime.now(timezone.utc))
     color = sys.stdout.isatty() and "NO_COLOR" not in os.environ
-    print("\n".join(coverage_lines(read_polls(cfg.news_dir), week, args.days, start, end, tz, color)))
+    print("\n".join(coverage_lines(read_polls(cfg.news_dir), week, days, start, end, tz, color)))
 
 
 if __name__ == "__main__":
