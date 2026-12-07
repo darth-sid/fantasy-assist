@@ -4,8 +4,8 @@ n: 100
 seed: 0
 recheck: 25  # labeled samples re-labeled to measure judge reliability; 0 skips it
 configs:  # name -> an override file or inline overrides; the first is the baseline
+  hybrid: evals/data/configs/hybrid.yaml
   bm25: evals/data/configs/bm25.yaml
   dense: evals/data/configs/dense.yaml
   recency: evals/data/configs/recency.yaml
-  hybrid: evals/data/configs/hybrid.yaml
   hybrid-no-recency: {news: {ranker: {bm25: 1, dense: 1}}}

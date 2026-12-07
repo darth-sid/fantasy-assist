@@ -3,6 +3,6 @@
 PROMPT.md
 .env
 
-data/
+/data/
 .cache/
 evals/data/runs/
