@@ -2,6 +2,8 @@ import runpy
 import sys
 from types import SimpleNamespace
 
+import yaml
+
 import ffassistant.answering.generate as generate_module
 import ffassistant.clients.nflreadpy_client as nflreadpy_client
 import ffassistant.resolution.extract as extract_module
@@ -58,12 +60,14 @@ def test_extract_and_validate_share_the_current_week(monkeypatch):
 
 def test_config_flag_picks_the_config_file(monkeypatch, tmp_path):
     variant = tmp_path / "variant.yaml"
-    variant.write_text(CONFIG_PATH.read_text().replace("ranker: bm25", "ranker: recency"))
+    data = yaml.safe_load(CONFIG_PATH.read_text())
+    data["news"]["top_k"] += 1
+    variant.write_text(yaml.safe_dump(data))
 
     seen = _run_main(monkeypatch, ["ffassistant", "--config", str(variant), "Bijan?"])
 
     assert seen["prompt"] == "Bijan?"
-    assert seen["answer_cfg"].news.ranker == "recency"
+    assert seen["answer_cfg"].news.top_k == data["news"]["top_k"]
 
 
 def test_debug_is_off_by_default_and_on_with_the_flag(monkeypatch, capsys):

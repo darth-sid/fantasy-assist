@@ -22,7 +22,6 @@ def test_repo_config_loads_with_news_dir_under_repo_root():
 
     assert cfg.news_dir == REPO_ROOT / "data" / "news"
     assert cfg.news.embedding_cache_dir == REPO_ROOT / ".cache" / "fastembed"
-    assert cfg.news.ranker in {"bm25", "recency"}
 
 
 def test_unknown_key_raises(tmp_path):
@@ -61,7 +60,6 @@ def test_a_ranker_dict_fuses_those_rankers_with_their_weights():
     cfg = load_config(CONFIG_PATH, [HYBRID_OVERRIDE])
 
     assert cfg.news.ranker == {"bm25": 1, "dense": 1, "recency": 1}
-    assert load_config().news.ranker == "bm25"
 
 
 def test_a_later_override_replaces_the_ranker_dict_whole(tmp_path):

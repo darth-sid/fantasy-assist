@@ -124,8 +124,8 @@ cron), and three sections: `llm` (`LLMConfig`: `provider` `anthropic`,
 `judge_model` is used only by `evals.llm_judge`), `ingest`
 (`IngestConfig`: `feeds`, source name -> URL), and `news` (`NewsConfig`:
 `top_k` 5 (player bucket), `team_top_k` 3, `opponent_top_k` 3,
-`lookback_days` 14, `max_summary_chars` 500, `ranker` (`bm25` in
-`config.yaml`; a ranker name, `bm25`, `recency`, or `dense`, or a dict of
+`lookback_days` 14, `max_summary_chars` 500, `ranker` (`config.yaml`
+fuses `bm25`, `dense`, and `recency` at weight 1; a ranker name, `bm25`, `recency`, or `dense`, or a dict of
 ranker name (`bm25` / `dense` / `recency`) -> positive weight to fuse those
 rankers, the dict being the list of fused rankers, so leaving one out
 excludes it; empty, unknown names, and non-positive weights raise;
@@ -151,7 +151,8 @@ the stages and small helpers take the narrowest piece
 rankers get `cfg.news` for their templates, the debug ranking print gets `cfg.news`,
 `_clean_summary` gets `max_chars`). Variants are copies via
 `model_copy(update=...)`; tests use `tests/helpers.py` (`CFG`, the real
-config, plus `with_news(**overrides)` and `with_news_dir(path)`) instead of
+config with `news.ranker` pinned to `bm25` so tests don't depend on which
+ranker `config.yaml` uses, plus `with_news(**overrides)` and `with_news_dir(path)`) instead of
 monkeypatching.
 
 ### Stage 0: ingest
@@ -1447,3 +1448,7 @@ The **body is authoritative** (current state); the log is provenance.
 - 2026-12-05 — `evals/` splits code from data: shared modules move to
   `evals/core/` (imports become `evals.core.<module>`), and configs, specs,
   `scoring.yaml`, and runs move to `evals/data/`. Commands are unchanged.
+- 2026-12-07 — `config.yaml` fuses `bm25`, `dense`, and `recency` at weight 1
+  for the answer path. Tests pin `news.ranker` to `bm25` in `tests/helpers.CFG`
+  instead of reading whichever ranker `config.yaml` uses, and config / CLI tests
+  no longer assume a particular ranker.
