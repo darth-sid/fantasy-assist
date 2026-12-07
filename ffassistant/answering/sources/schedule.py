@@ -27,7 +27,7 @@ class ScheduleData:
     weeks: list[ScheduleWeek]
 
 
-def _kickoff(gameday: str, gametime: str | None) -> str:
+def kickoff(gameday: str, gametime: str | None) -> str:
     local = datetime.fromisoformat(f"{gameday}T{gametime or '00:00'}").replace(tzinfo=_EASTERN)
     return local.astimezone(timezone.utc).isoformat(timespec="seconds")
 
@@ -64,7 +64,7 @@ def schedule(ctx: ResolvedContext) -> SourceResult[ScheduleData]:
                     opponent=game["away_team"] if home else game["home_team"],
                     home=home,
                     played=game["result"] is not None,
-                    kickoff=_kickoff(game["gameday"], game["gametime"]),
+                    kickoff=kickoff(game["gameday"], game["gametime"]),
                 )
             )
 

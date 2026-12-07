@@ -726,6 +726,17 @@ for the blind pair tool, `agreement.CATEGORY_PICK` (`1`-`5`, `q`),
   paths, then A's win rate excluding ties and identicals with a Wilson 95%
   interval and a two-sided exact sign test p-value (`evals/core/stats.py`:
   `wilson_interval`, `sign_test`; stdlib only).
+- `evals/coverage.py` (`python -m evals.coverage [--week W] [--days 14]
+  [--config path]`): which polls ran in the news a week's samples read, to
+  pick weeks worth sampling. `week_window(schedules, week, window_days,
+  now)`: per game, cutoff = `min(now, kickoff)` (`schedule.kickoff`), and the
+  range runs from the earliest cutoff minus the window to the latest cutoff;
+  week defaults to `get_current_week()`. Prints a day x hour grid in local
+  time from `read_polls` (cell = polls in the hour, 0 to 4, as 256-color
+  blocks red to green on a terminal, `·░▒▓█` shading otherwise or with
+  `NO_COLOR`; `!` (bold magenta in color) = a saturated feed; blank = outside the range or before the first record),
+  then the share of 15-minute slots that ran (counted from the first record),
+  the longest gap, and saturated polls per feed.
 - `evals/llm_judge/` is a package: `judge.py` (run as `python -m
   evals.llm_judge`, via `__main__.py`), `scoring.py`, `report.py`,
   `review.py`, `agreement.py`, `approval.py`. **The LLM only labels what
@@ -1466,3 +1477,9 @@ The **body is authoritative** (current state); the log is provenance.
   it but a coverage view). Schedulers send stdout to `/dev/null` by default
   (overridable to keep the readable lines) and stderr to `data/ingest.err`.
   The old `ingest.log` runs were converted once.
+- 2026-12-07 — `python -m evals.coverage` shows, as a terminal day x hour
+  grid, which polls ran in an eval week's news window (week default current,
+  `--days` default 14, cutoff = min(now, each game's kickoff)) and where a
+  feed's items were all new, i.e. news was likely lost while the machine
+  slept. Lives in `evals/` since it needs the schedule's kickoffs
+  (`schedule._kickoff` made public as `kickoff`).
