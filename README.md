@@ -18,6 +18,8 @@ Put Anthropic API credentials in a `.env` at the repo root
 
 Settings live in `config.yaml` (season, models, feeds, news retrieval). Every
 command below takes `--config path/to/other.yaml` to use a different file.
+[`docs/`](docs/README.md) lists every field of `config.yaml`, eval specs, and
+`scoring.yaml`.
 
 ## Asking a question
 

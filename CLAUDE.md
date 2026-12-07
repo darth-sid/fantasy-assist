@@ -243,6 +243,8 @@ The answer's system prompt tells it to:
   themselves: check `git log` / `git status` first. The user pushes.
 - **Keep this file current** in the same change: update the affected section, and add,
   edit, or remove the decision in place (no dated log; git keeps history).
+- **Keep `docs/` current** the same way: a new or changed field in `config.py`, `spec.py`, or
+  `scoring.py` updates its page (type, default, effect).
 - After changing the tagger, the gazetteer, position terms, or the embedding model, or to
   pick up roster moves, run `python -m ffassistant.ingest.index --rebuild`: a player's team
   and positions are fixed at tagging time.
@@ -405,5 +407,6 @@ The answer's system prompt tells it to:
   the answer would read, and needs the schedule's kickoffs.
 
 **Repo**
-- README is usage only; structure and design live here.
+- README is usage only; structure and design live here; `docs/` is the field reference for
+  `config.yaml`, override files, specs, and `scoring.yaml`.
 - Tests pin `news.ranker` to `bm25` — they mustn't break when `config.yaml` switches rankers.
