@@ -1,4 +1,4 @@
-# The news rankers side by side. Run: make eval SPEC=rankers (or python -m evals.llm_judge evals/data/specs/rankers.yaml)
+# The news rankers side by side. Run: make eval SPEC=hybrid-eval (or python -m evals.llm_judge evals/data/specs/hybrid-eval.yaml)
 week: 12
 n: 100
 seed: 0
