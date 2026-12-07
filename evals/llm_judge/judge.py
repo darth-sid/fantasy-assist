@@ -178,7 +178,7 @@ def recheck_lines(recheck: Recheck) -> list[str]:
         )
         if recheck.linked_either:
             lines.append(
-                f"  link agreement (the informative one): {recheck.linked_both / recheck.linked_either:.0%} "
+                f"  link agreement: {recheck.linked_both / recheck.linked_either:.0%} "
                 f"of {recheck.linked_either} item pairs grouped together in either labeling"
             )
         else:

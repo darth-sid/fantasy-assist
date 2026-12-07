@@ -228,7 +228,7 @@ def test_label_agreement_counts_categories_and_item_pairs():
         "Recheck (1 pairs re-labeled):",
         "  category agreement: 67% of 3 items",
         "  grouping agreement: 67% of 3 item pairs",
-        "  link agreement (the informative one): 0% of 1 item pairs grouped together in either labeling",
+        "  link agreement: 0% of 1 item pairs grouped together in either labeling",
     ]
 
 
@@ -241,7 +241,7 @@ def test_link_agreement_is_shared_links_over_links_in_either_labeling():
     result = label_agreement([(stored, fresh)])
 
     assert (result.linked_either, result.linked_both) == (4, 1)
-    assert "  link agreement (the informative one): 25% of 4 item pairs grouped together in either labeling" in (
+    assert "  link agreement: 25% of 4 item pairs grouped together in either labeling" in (
         recheck_lines(result)
     )
 

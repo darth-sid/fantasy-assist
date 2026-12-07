@@ -220,7 +220,7 @@ resume with different configs.
 
 The recheck compares a fresh labeling with the stored one: category agreement,
 grouping agreement over every pair of items (inflated, since most pairs are never
-grouped), and link agreement, the informative one: of the item pairs grouped
+grouped), and link agreement, the figure to read: of the item pairs grouped
 together in either labeling, the share grouped together in both.
 
 The report's header shows the git commit the run was created at, with a warning
