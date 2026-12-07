@@ -1,6 +1,6 @@
 import pytest
 
-from evals.core.stats import sign_test, wilson_interval
+from evals.core.stats import holm_adjust, sign_test, wilson_interval
 
 
 def test_wilson_interval_matches_known_values():
@@ -20,3 +20,14 @@ def test_sign_test_two_sided():
     assert sign_test(7, 18) == sign_test(18, 7)
     assert sign_test(5, 5) == 1.0
     assert sign_test(0, 0) == 1.0
+
+
+def test_holm_adjust_known_example():
+    # Sorted p 0.01, 0.02, 0.04 -> x3, x2, x1 = 0.03, 0.04, 0.04 (kept non-decreasing).
+    assert holm_adjust([0.04, 0.01, 0.02]) == pytest.approx([0.04, 0.03, 0.04])
+
+
+def test_holm_adjust_caps_at_one_and_handles_one_comparison():
+    assert holm_adjust([0.6, 0.9]) == [1.0, 1.0]
+    assert holm_adjust([0.03]) == [0.03]
+    assert holm_adjust([]) == []

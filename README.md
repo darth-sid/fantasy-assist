@@ -199,7 +199,8 @@ same story). `evals/data/scoring.yaml` turns labels into each config's score:
 category weights, a recency half-life, a penalty for each item repeating a
 story already in its own list, and a tie margin. The report compares each
 config with the baseline (wins, losses, ties, the win rate with a 95%
-interval and sign-test p-value), shows each config's score distribution
+interval, sign-test p-value, and the Holm-adjusted p-value across the report's
+comparisons), shows each config's score distribution
 (mean, median, middle half, range), and how many items of each category each
 config retrieved. Changing a spec's configs means a new spec name; a run
 refuses to resume with different configs.

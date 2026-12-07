@@ -25,12 +25,25 @@ def sign_test(wins: int, losses: int) -> float:
     return min(1.0, 2 * tail)
 
 
-def win_rate_line(a: int, b: int, name: str = "A") -> str:
-    """name's win rate over decisive judgments (a wins, b losses) with a Wilson 95% CI and sign test p."""
+def holm_adjust(p_values: list[float]) -> list[float]:
+    """Holm-Bonferroni adjusted p-values, in the order given."""
+    m = len(p_values)
+    adjusted = [0.0] * m
+    running = 0.0
+    for rank, i in enumerate(sorted(range(m), key=p_values.__getitem__)):
+        running = max(running, min(1.0, (m - rank) * p_values[i]))
+        adjusted[i] = running
+    return adjusted
+
+
+def win_rate_line(a: int, b: int, name: str = "A", adjusted: float | None = None) -> str:
+    """name's win rate over decisive judgments (a wins, b losses) with a Wilson 95% CI and sign test p,
+    and the Holm-adjusted p when given."""
     if a + b == 0:
         return "  no decisive judgments yet"
     low, high = wilson_interval(a, a + b)
+    holm = "" if adjusted is None else f" (Holm-adjusted {adjusted:.3f})"
     return (
         f"  {name} win rate excluding ties: {a / (a + b):.0%} of {a + b} "
-        f"(95% CI {low:.0%} to {high:.0%}), sign test p = {sign_test(a, b):.3f}"
+        f"(95% CI {low:.0%} to {high:.0%}), sign test p = {sign_test(a, b):.3f}{holm}"
     )

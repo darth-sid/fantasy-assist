@@ -11,16 +11,23 @@ from pathlib import Path
 from evals.llm_judge.scoring import SCORING_PATH, Scoring, load_scoring, scored_winner, scores
 from evals.core.models import CATEGORIES, RunMeta, SampleLabels
 from evals.core.run_store import RunStore
-from evals.core.stats import win_rate_line
+from evals.core.stats import holm_adjust, sign_test, win_rate_line
 
 
-def _versus_lines(labels: list[SampleLabels], name: str, baseline: str, scoring: Scoring) -> list[str]:
+def _outcomes(labels: list[SampleLabels], name: str, baseline: str, scoring: Scoring) -> Counter[str]:
+    """Winner counts (config names and "tie") over the samples where the two configs' lists differ."""
     differ = [record for record in labels if record.lists[name] != record.lists[baseline]]
-    outcomes = Counter(scored_winner(record, name, baseline, scoring) for record in differ)
+    return Counter(scored_winner(record, name, baseline, scoring) for record in differ)
+
+
+def _versus_lines(
+    labels: list[SampleLabels], name: str, baseline: str, outcomes: Counter[str], adjusted: float
+) -> list[str]:
+    identical = sum(record.lists[name] == record.lists[baseline] for record in labels)
     return [
         f"  {name} vs {baseline}: {outcomes[name]} wins, {outcomes[baseline]} losses, "
-        f"{outcomes['tie']} ties, {len(labels) - len(differ)} identical",
-        "  " + win_rate_line(outcomes[name], outcomes[baseline], name),
+        f"{outcomes['tie']} ties, {identical} identical",
+        "  " + win_rate_line(outcomes[name], outcomes[baseline], name, adjusted),
     ]
 
 
@@ -50,10 +57,13 @@ def report_lines(labels: list[SampleLabels], meta: RunMeta, scoring: Scoring, fu
         f"  identical across every config (not sent to the judge): {len(labels) - len(judged)}",
     ]
     pairs = list(combinations(names, 2)) if full else [(baseline, name) for name in names[1:]]
-    for first, second in pairs:
-        lines += _versus_lines(labels, second, first, scoring)
-    if len(pairs) > 3:
-        lines.append(f"  {len(pairs)} comparisons: expect about 1 in 20 to show p < 0.05 by chance alone")
+    outcomes = [_outcomes(labels, second, first, scoring) for first, second in pairs]
+    adjusted = holm_adjust(
+        [sign_test(counts[second], counts[first]) for (first, second), counts in zip(pairs, outcomes)]
+    )
+    for (first, second), counts, p in zip(pairs, outcomes, adjusted):
+        lines += _versus_lines(labels, second, first, counts, p)
+    lines.append(f"  p-values are Holm-adjusted across {len(pairs)} comparison{'s' * (len(pairs) != 1)}")
     if judged:
         lines += _distribution_lines(judged, names, scoring)
 

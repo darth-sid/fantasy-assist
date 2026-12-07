@@ -73,3 +73,24 @@ def test_middle_half_stays_within_the_range():
     a_line = next(line for line in report_lines(labels, META, SCORING) if line.strip().startswith("a "))
 
     assert "middle 1.75 to 3.25  range 1.00 to 4.00" in a_line
+
+
+def test_every_comparison_shows_raw_and_holm_adjusted_p_with_a_note():
+    lines = report_lines(_three_configs(), THREE, SCORING)
+
+    p_lines = [line for line in lines if "sign test p" in line]
+    assert len(p_lines) == 2
+    # One loss each: raw p = 1.0 for both.
+    assert all("sign test p = 1.000 (Holm-adjusted 1.000)" in line for line in p_lines)
+    assert "  p-values are Holm-adjusted across 2 comparisons" in lines
+    assert not any("expect about 1 in 20" in line for line in lines)
+
+
+def test_note_counts_every_pair_with_full():
+    lines = report_lines(_three_configs(), THREE, SCORING, full=True)
+
+    assert "  p-values are Holm-adjusted across 3 comparisons" in lines
+
+
+def test_a_single_comparison_note_is_singular():
+    assert "  p-values are Holm-adjusted across 1 comparison" in report_lines([labeled(SAMPLES[0], A_WINS)], META, SCORING)
