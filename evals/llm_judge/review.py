@@ -17,6 +17,8 @@ from evals.core.run_store import RunStore
 from evals.core.tui import read_key
 from ffassistant.config import Config
 
+Unit = tuple[SampleLabels, tuple[str, ...]]  # a labeled sample and the key of one of its review units
+
 
 @dataclass
 class Review(ABC):
@@ -31,10 +33,15 @@ class Review(ABC):
     rng: random.Random = field(default_factory=random.Random)
 
     def run(self, run_dir: Path, n: int) -> list[BaseModel]:
+        store, pool, done = self.pending(run_dir)
+        self.rng.shuffle(pool)
+        return self.ask_through(store, pool, len(done), n)
+
+    def pending(self, run_dir: Path) -> tuple[RunStore, list[Unit], set[tuple[str, ...]]]:
+        """The run, its units not yet recorded (unshuffled), and the keys of those that are."""
         store = RunStore.open(run_dir)
         if store.meta.judge_model is None:
             raise ValueError(f"{run_dir} is not an LLM-labeled run")
-        samples = {s.gsis_id: s for s in store.samples()}
         done = {self.key(record) for record in self.load(store)}
         # Samples whose lists were all the same were never sent to the judge, so there's nothing to review.
         pool = [
@@ -44,10 +51,12 @@ class Review(ABC):
             for key in self.keys(labels)
             if key not in done
         ]
-        self.rng.shuffle(pool)
+        return store, pool, done
 
+    def ask_through(self, store: RunStore, pool: list[Unit], recorded: int, n: int) -> list[BaseModel]:
+        """Asks about the pool's units in order until n are recorded (recorded already are) or the user quits."""
+        samples = {s.gsis_id: s for s in store.samples()}
         retrievals: dict[str, Retrieval | None] = {}
-        recorded = len(done)
         for labels, key in pool:
             if recorded >= n:
                 break

@@ -190,7 +190,9 @@ it (no shared contracts module).
     interval, exact sign test, and Holm-adjusted p-values across the report's comparisons
     (`core/stats.py`, stdlib only), score distributions, and category counts per config. A
     repeated `--scoring` adds a table of each config's win rate and mean score per scoring file.
-  - `agreement.py` (blind, per item, drawn only from items some list lacks) and
+  - `agreement.py` (blind, per item, drawn only from items some list lacks; `-n` draws at
+    random, `--per-category N` draws N per judge category, all of a rarer one, and the summary
+    adds agreement per judge category) and
     `approval.py` (per player, every list with labels and scores) are the hand checks on
     the judge, sharing `review.py`: units are rebuilt from recorded doc_ids (skipped if an
     item is gone), and `--config` supplies only `news_dir` and `max_summary_chars`.
@@ -379,6 +381,8 @@ The answer's system prompt tells it to:
   set would bias scores.
 - The judge's shuffle is seeded per player — a rerun sends identical requests, so an
   interrupted batch resumes.
+- Agreement checks can draw per judge category (`--per-category`) — random draws seldom reach
+  the rare categories, so their agreement goes unmeasured.
 - Agreement checks draw only items some list lacks — an item in every list cancels in
   scoring, so it can't change an outcome.
 - Recheck (re-label with a fresh shuffle) is the judge reliability number; link agreement is

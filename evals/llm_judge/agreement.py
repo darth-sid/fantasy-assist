@@ -12,7 +12,7 @@ from evals.core.pairs import Retrieval, render_items
 from evals.core.run_store import RunStore
 from evals.core.stats import wilson_interval
 from evals.core.tui import Prompt, ask
-from evals.llm_judge.review import Review
+from evals.llm_judge.review import Review, Unit
 from ffassistant.config import CONFIG_PATH, load_config
 
 CATEGORY_PICK = Prompt(
@@ -47,6 +47,25 @@ class AgreementCheck(Review):
             return None
         return ItemAgreement(gsis_id=labels.gsis_id, doc_id=doc_id, human=choice)
 
+    def run_per_category(self, run_dir: Path, per_category: int) -> list[ItemAgreement]:
+        """Like run, but draws per_category items for each judge category (those already recorded count),
+        shuffled together; a category with fewer takes all of them."""
+        store, pool, done = self.pending(run_dir)
+        judge = {(labels.gsis_id, item.doc_id): item.category for labels in store.labels() for item in labels.items}
+        recorded = Counter(judge[key] for key in done)
+        by_category: dict[str, list[Unit]] = {category: [] for category in CATEGORIES}
+        for entry in pool:
+            by_category[judge[entry[1]]].append(entry)
+        chosen = []
+        for category, entries in by_category.items():
+            self.rng.shuffle(entries)
+            if recorded[category] + len(entries) < per_category:
+                print(f"{category}: only {recorded[category] + len(entries)} items, fewer than {per_category}; "
+                      f"checking all of them")
+            chosen += entries[: max(per_category - recorded[category], 0)]
+        self.rng.shuffle(chosen)
+        return self.ask_through(store, chosen, len(done), len(done) + len(chosen))
+
     def load(self, store: RunStore) -> list[ItemAgreement]:
         return store.agreements()
 
@@ -55,7 +74,8 @@ class AgreementCheck(Review):
 
 
 def summary_lines(records: list[ItemAgreement], labels: list[SampleLabels]) -> list[str]:
-    """Category agreement with a Wilson 95% CI, then counts of your category vs the judge's."""
+    """Category agreement with a Wilson 95% CI, counts of your category vs the judge's, then agreement
+    per judge category."""
     if not records:
         return ["No agreement judgments yet."]
     judge = {(l.gsis_id, item.doc_id): item.category for l in labels for item in l.items}
@@ -70,17 +90,31 @@ def summary_lines(records: list[ItemAgreement], labels: list[SampleLabels]) -> l
     for human in CATEGORIES:
         cells = "".join(f"{pairs[(human, llm)]:>10}" for llm in CATEGORIES)
         lines.append(f"  {_SHORT[human]:<12}{cells}")
+    lines.append("Agreement by judge category:")
+    for category in CATEGORIES:
+        total = sum(count for (_, llm), count in pairs.items() if llm == category)
+        detail = f"{pairs[(category, category)] / total:.0%} of {total}" if total else "no items"
+        lines.append(f"  {category:<18}{detail}")
     return lines
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(prog="python -m evals.llm_judge.agreement")
     parser.add_argument("run", type=Path, help="run directory from evals.llm_judge")
-    parser.add_argument("-n", type=int, default=20, help="how many items to label in total")
+    parser.add_argument("-n", type=int, help="how many items to label in total, at random (default 20)")
+    parser.add_argument(
+        "--per-category", type=int, help="label this many items for each judge category, so rare ones get checked"
+    )
     parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="config for the news store")
     args = parser.parse_args()
 
-    records = AgreementCheck(load_config(args.config)).run(args.run, args.n)
+    if args.per_category is not None and args.n is not None:
+        parser.error("-n and --per-category can't be combined")
+    check = AgreementCheck(load_config(args.config))
+    if args.per_category is not None:
+        records = check.run_per_category(args.run, args.per_category)
+    else:
+        records = check.run(args.run, 20 if args.n is None else args.n)
     print()
     print("\n".join(summary_lines(records, RunStore.open(args.run).labels())))
 

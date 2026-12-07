@@ -186,6 +186,7 @@ make report SPEC=rankers FULL=1        # every pair of configs, not just each vs
 make report SPEC=rankers SCORING=my.yaml
 make report SPEC=rankers SCORING="evals/data/scoring.yaml my.yaml"   # plus a sensitivity table
 make agreement SPEC=rankers            # you label items blind, compared with the judge
+make agreement SPEC=rankers PER_CATEGORY=10   # 10 items of each judge category instead
 make approval SPEC=rankers             # you review whole decisions
 ```
 
@@ -222,6 +223,9 @@ The hand checks narrow down a wrong outcome:
 
 - `agreement` shows one item at a time the way the judge saw it; press `1`-`5`
   for its category. Low agreement means the judge's rubric needs work.
+  `--per-category N` draws N items for each judge category (all of a category
+  with fewer), so rare categories get checked too; the summary then shows
+  agreement per judge category. `-n` draws at random as before.
 - `approval` shows one player's lists in random order (LIST 1, LIST 2, ...)
   with every label, each item's value before and after recency decay, each
   list's `raw_score` / `recency_adjusted` total and `redundant` count, and the
@@ -233,7 +237,7 @@ The same steps without make:
 ```bash
 python -m evals.llm_judge evals/data/specs/rankers.yaml [--sync]
 python -m evals.llm_judge.report evals/data/runs/rankers [--scoring my.yaml [--scoring other.yaml]] [--full]
-python -m evals.llm_judge.agreement evals/data/runs/rankers -n 20
+python -m evals.llm_judge.agreement evals/data/runs/rankers [-n 20 | --per-category 10]
 python -m evals.llm_judge.approval evals/data/runs/rankers -n 20 [--scoring my.yaml]
 ```
 
