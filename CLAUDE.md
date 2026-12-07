@@ -20,7 +20,7 @@ python -m ffassistant.ingest.migrate                    # one-off: old items.jso
 python -m evals.coverage [--week W] [--days N]          # which polls ran in a week's news window
 python -m evals.generate --week W [-n 30] -o samples.jsonl      # samples for compare
 python -m evals.compare samples.jsonl -a A.yaml -b B.yaml -o evals/data/runs/<name>
-make eval SPEC=<name> [SYNC=1]                          # LLM eval of evals/data/specs/<name>.yaml
+make eval SPEC=<name> [SYNC=1] [FULL=1]                          # LLM eval of evals/data/specs/<name>.yaml
 make report SPEC=<name> [SCORING=path] [FULL=1]         # rescore stored labels, no LLM calls
 make agreement SPEC=<name> / make approval SPEC=<name>  # hand checks (interactive, CHECK_N=20)
 ```

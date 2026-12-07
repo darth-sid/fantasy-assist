@@ -1,5 +1,5 @@
 # LLM eval of the configs in a stored spec (evals/data/specs/<name>.yaml); the run lives in evals/data/runs/<name>.
-#   make eval SPEC=rankers              draw samples once, label, report, recheck
+#   make eval SPEC=rankers              draw samples once, label, report, recheck (SYNC=1, FULL=1)
 #   make report SPEC=rankers            rescore the stored labels, no LLM calls (SCORING=, FULL=1)
 #   make agreement / make approval SPEC=rankers   hand checks (interactive)
 
@@ -23,7 +23,7 @@ RUN := evals/data/runs/$(SPEC)
 .PHONY: eval report agreement approval
 
 eval:
-	$(PY) -m evals.llm_judge evals/data/specs/$(SPEC).yaml $(if $(SYNC),--sync)
+	$(PY) -m evals.llm_judge evals/data/specs/$(SPEC).yaml $(if $(SYNC),--sync) $(if $(FULL),--full)
 
 report:
 	$(PY) -m evals.llm_judge.report $(RUN) $(foreach file,$(SCORING),--scoring $(file)) $(if $(FULL),--full)

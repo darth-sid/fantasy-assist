@@ -331,3 +331,28 @@ def test_a_spec_run_draws_samples_once_then_labels_and_reports(monkeypatch, tmp_
         "bm25": {"news": {"ranker": "bm25"}}, "recency": {"news": {"ranker": "recency"}}
     }
     assert "baseline bm25" in capsys.readouterr().out
+
+
+def test_a_spec_run_reports_every_pair_with_full(monkeypatch, tmp_path, capsys):
+    import sys
+
+    import evals.core.run_store as run_store_module
+    import evals.llm_judge.judge as judge_module
+
+    spec = tmp_path / "rankers.yaml"
+    spec.write_text(
+        "week: 11\nrecheck: 0\nconfigs:\n  bm25: {news: {ranker: bm25}}\n"
+        "  recency: {news: {ranker: recency}}\n  dense: {news: {ranker: dense}}\n"
+    )
+    stub_retrieval(monkeypatch, {**IDS, "dense": IDS["bm25"]})
+    monkeypatch.setattr(run_store_module, "RUNS_DIR", tmp_path / "runs")
+    monkeypatch.setattr(judge_module, "draw_samples", lambda cfg, week, n, seed, min_ppg: SAMPLES)
+    monkeypatch.setattr(judge_module, "get_llm_client", lambda llm: FakeLabeler(by_title))
+
+    monkeypatch.setattr(sys, "argv", ["evals.llm_judge", str(spec)])
+    judge_module.main()
+    assert "Holm-adjusted across 2 comparisons" in capsys.readouterr().out
+
+    monkeypatch.setattr(sys, "argv", ["evals.llm_judge", str(spec), "--full"])
+    judge_module.main()
+    assert "Holm-adjusted across 3 comparisons" in capsys.readouterr().out

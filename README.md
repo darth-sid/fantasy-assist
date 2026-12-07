@@ -188,6 +188,7 @@ The players' news is frozen at the moment they're drawn, and the run lives in
 
 ```bash
 make eval SPEC=rankers                 # draw players once, label, report, recheck
+make eval SPEC=rankers FULL=1          # the same, reporting every pair of configs
 make report SPEC=rankers               # rescore the same labels, no LLM calls
 make report SPEC=rankers FULL=1        # every pair of configs, not just each vs the baseline
 make report SPEC=rankers SCORING=my.yaml
@@ -242,7 +243,7 @@ The hand checks narrow down a wrong outcome:
 The same steps without make:
 
 ```bash
-python -m evals.llm_judge evals/data/specs/rankers.yaml [--sync]
+python -m evals.llm_judge evals/data/specs/rankers.yaml [--sync] [--full]
 python -m evals.llm_judge.report evals/data/runs/rankers [--scoring my.yaml [--scoring other.yaml]] [--full]
 python -m evals.llm_judge.agreement evals/data/runs/rankers [-n 20 | --per-category 10]
 python -m evals.llm_judge.approval evals/data/runs/rankers -n 20 [--scoring my.yaml]

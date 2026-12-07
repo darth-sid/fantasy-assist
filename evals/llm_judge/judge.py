@@ -289,6 +289,7 @@ def main() -> None:
     parser.add_argument("--config", type=Path, default=CONFIG_PATH, help="base config the spec's configs override")
     parser.add_argument("--sync", action="store_true", help="concurrent calls instead of a batch")
     parser.add_argument("--workers", type=int, default=8, help="concurrent calls with --sync")
+    parser.add_argument("--full", action="store_true", help="report every pair of configs, not just each against the first")
     args = parser.parse_args()
 
     spec = load_spec(args.spec)
@@ -317,7 +318,7 @@ def main() -> None:
     labels = judge.run(samples, run_dir, sync=args.sync, workers=args.workers)
     print()
     # The stored meta, so a resumed run reports the commit it was created at.
-    print("\n".join(report_lines(labels, RunStore.open(run_dir).meta, load_scoring())))
+    print("\n".join(report_lines(labels, RunStore.open(run_dir).meta, load_scoring(), args.full)))
     if spec.recheck:
         recheck = judge.recheck(samples, run_dir, spec.recheck, sync=args.sync, workers=args.workers)
         print("\n".join(recheck_lines(recheck)))
