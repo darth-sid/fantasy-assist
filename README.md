@@ -45,8 +45,9 @@ python -m ffassistant.ingest
 
 Polls each feed once, stores new items in `data/news/news.db`, tags them with
 the players and teams they mention, embeds them for the dense ranker, and
-exits. It prints one line per feed and `index: tagged N items, embedded M`;
-it exits non-zero only if every feed failed. The first run downloads a ~70 MB
+exits. It prints one line per feed and `index: tagged N items, embedded M`,
+and appends the same as one JSON line to `data/news/ingest.jsonl`, the poll
+record; it exits non-zero only if every feed failed. The first run downloads a ~70 MB
 embedding model into `.cache/fastembed`.
 
 It doesn't loop, so schedule it. RotoWire's feed only holds the last few
@@ -55,7 +56,7 @@ updates, so poll about every 15 minutes.
 **cron** (`crontab -e`):
 
 ```
-*/15 * * * * cd /path/to/FFassistant && /path/to/FFassistant/.venv/bin/python -m ffassistant.ingest >> /path/to/FFassistant/data/ingest.log 2>&1
+*/15 * * * * cd /path/to/FFassistant && /path/to/FFassistant/.venv/bin/python -m ffassistant.ingest > /dev/null 2>> /path/to/FFassistant/data/ingest.err
 ```
 
 **launchd** (also catches up on runs missed while the Mac slept): save as
@@ -82,14 +83,17 @@ updates, so poll about every 15 minutes.
   <key>RunAtLoad</key>
   <true/>
   <key>StandardOutPath</key>
-  <string>/path/to/FFassistant/data/ingest.log</string>
+  <string>/dev/null</string>
   <key>StandardErrorPath</key>
-  <string>/path/to/FFassistant/data/ingest.log</string>
+  <string>/path/to/FFassistant/data/ingest.err</string>
 </dict>
 </plist>
 ```
 
-Both write `data/ingest.log`; create `data/` first if the collector hasn't run yet.
+The poll record is written by the collector itself, so stdout is discarded;
+point it at a file instead (e.g. `data/ingest.log`) to keep the readable
+lines too. Errors and warnings go to `data/ingest.err`; create `data/` first
+if the collector hasn't run yet.
 
 **Re-indexing.** After changing the tagger or embedding model, or to pick up
 roster moves, re-tag and re-embed everything:

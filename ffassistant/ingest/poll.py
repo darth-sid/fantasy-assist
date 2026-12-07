@@ -11,8 +11,9 @@ from ffassistant.clients.rss_client import fetch_feed
 from ffassistant.config import Config
 from ffassistant.ingest.store import NewsStore
 from ffassistant.ingest.index import index
-from ffassistant.ingest.models import NewsItem
+from ffassistant.ingest.models import FeedPoll, IndexRun, NewsItem, PollRecord
 from ffassistant.ingest.overrides import DATE_PARSERS, ID_KEYS, default_id_key
+from ffassistant.ingest.poll_log import append_poll
 
 log = logging.getLogger(__name__)
 
@@ -78,23 +79,28 @@ def _poll_feed(
 
 
 def poll(cfg: Config) -> int:
-    """Polls every feed once and returns the process exit code."""
+    """Polls every feed once, appends its record to the poll log, and returns the process exit code."""
     feeds = cfg.ingest.feeds
     fetched_at = datetime.now(timezone.utc)
-    print(f"[{fetched_at.isoformat(timespec='seconds')}]")
-    failures = 0
+    at = fetched_at.isoformat(timespec="seconds")
+    print(f"[{at}]")
+    results: dict[str, FeedPoll] = {}
     with NewsStore(cfg.news_dir) as store:
         for source, url in feeds.items():
             try:
                 fetched, new = _poll_feed(store, source, url, fetched_at)
+                results[source] = FeedPoll(fetched=fetched, new=new)
                 print(f"{source}: {fetched} fetched, {new} new")
             except Exception as e:
-                failures += 1
+                results[source] = FeedPoll(error=str(e))
                 print(f"{source}: error: {e}")
     try:
         tagged, embedded = index(cfg)
+        index_run = IndexRun(tagged=tagged, embedded=embedded)
         print(f"index: tagged {tagged} items, embedded {embedded}")
     except Exception as e:
         # Untagged items are picked up by the next successful catch-up.
+        index_run = IndexRun(error=str(e))
         print(f"index: error: {e}")
-    return 1 if failures == len(feeds) else 0
+    append_poll(cfg.news_dir, PollRecord(at=at, feeds=results, index=index_run))
+    return 1 if all(r.error is not None for r in results.values()) else 0

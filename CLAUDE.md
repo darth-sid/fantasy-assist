@@ -197,6 +197,15 @@ retrieval reads. **Dependency rule:** `ingest/` imports nothing from
   index catch-up and prints `index: tagged N items`, or `index: error: <reason>`
   if it fails (the items stay; the next successful catch-up tags them). Exit 1
   only if every feed failed. A second run immediately after adds nothing.
+  Then it appends the poll's `PollRecord` (`ingest/models.py`: `at`, the
+  poll's `fetched_at`; `feeds`, name -> `FeedPoll(fetched, new, error)`;
+  `index`, `IndexRun(tagged, embedded, error)`) as one JSON line (defaults
+  left out) to `data/news/ingest.jsonl` via `ingest/poll_log.py`
+  (`append_poll(news_dir, record)`, `read_polls(news_dir)`, oldest first).
+  That file is the poll log and record; schedulers discard stdout by default
+  (redirect it to keep the readable lines) and send stderr to
+  `data/ingest.err`. `FeedPoll.saturated`: every listed item was new, so
+  older ones likely dropped off the feed unseen (RotoWire lists 5).
 - `ingest/gazetteer.py`: `load_gazetteer(season) -> Gazetteer` from
   `load_rosters` and `load_teams`. `players`: name key -> `[(gsis_id, team)]`,
   every position, non-null `gsis_id`, latest-week row per player; a name clash
@@ -240,7 +249,7 @@ retrieval reads. **Dependency rule:** `ingest/` imports nothing from
   path]`): one-off import of the old `data/news/items.jsonl` into the
   database (stored doc_ids skipped, so safe to rerun), then `index --rebuild`
   regenerates the tags rather than importing `tags.jsonl`. The JSONL files
-  are left in place.
+  are left in place. (`ingest.jsonl` beside them is the poll log, above.)
 - `ingest/overrides.py`: two independent per-feed override registries keyed by
   the `ingest.feeds` key; a feed with no entry uses the defaults. `DATE_PARSERS[key]`
   (raw date string -> aware datetime) replaces feedparser's date parse, and
@@ -1452,3 +1461,8 @@ The **body is authoritative** (current state); the log is provenance.
   for the answer path. Tests pin `news.ranker` to `bm25` in `tests/helpers.CFG`
   instead of reading whichever ranker `config.yaml` uses, and config / CLI tests
   no longer assume a particular ranker.
+- 2026-12-07 — Each poll appends a `PollRecord` to `data/news/ingest.jsonl`,
+  the one poll log and record (a JSONL file, not a table: nothing queries
+  it but a coverage view). Schedulers send stdout to `/dev/null` by default
+  (overridable to keep the readable lines) and stderr to `data/ingest.err`.
+  The old `ingest.log` runs were converted once.

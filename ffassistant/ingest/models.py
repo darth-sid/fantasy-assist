@@ -46,3 +46,26 @@ class NewsTags(BaseModel):
                 if word not in words:
                     words.append(word)
         return " ".join(words)
+
+
+class FeedPoll(BaseModel):
+    fetched: int = 0
+    new: int = 0
+    error: str | None = None
+
+    @property
+    def saturated(self) -> bool:
+        """Every item the feed listed was new, so older ones may have dropped off it unseen."""
+        return self.error is None and self.fetched > 0 and self.new == self.fetched
+
+
+class IndexRun(BaseModel):
+    tagged: int = 0
+    embedded: int = 0
+    error: str | None = None
+
+
+class PollRecord(BaseModel):
+    at: str  # ISO 8601 UTC, the fetched_at stamped on this poll's items
+    feeds: dict[str, FeedPoll]
+    index: IndexRun

@@ -1,5 +1,7 @@
 import ffassistant.ingest.index as index_module
 from ffassistant.ingest import poll as poll_module
+from ffassistant.ingest.models import FeedPoll, IndexRun
+from ffassistant.ingest.poll_log import read_polls
 from ffassistant.ingest.store import NewsStore
 
 
@@ -135,3 +137,29 @@ def test_run_starts_with_a_timestamp_line_matching_fetched_at(cfg, feeds, capsys
     first_line = capsys.readouterr().out.splitlines()[0]
     fetched_at = _stored(cfg)[0].fetched_at
     assert first_line == f"[{fetched_at}]"
+
+
+def test_each_poll_appends_its_record(cfg, feeds):
+    poll_module.poll(cfg)
+    poll_module.poll(cfg)
+
+    first, second = read_polls(cfg.news_dir)
+    assert first.at == _stored(cfg)[0].fetched_at
+    assert first.feeds == {"rotowire": FeedPoll(fetched=2, new=2), "generic": FeedPoll(fetched=4, new=2)}
+    assert first.index == IndexRun(tagged=4, embedded=4)
+    assert second.feeds["generic"] == FeedPoll(fetched=4, new=0)
+
+
+def test_record_keeps_feed_and_index_errors(cfg, feeds, monkeypatch):
+    feeds["rotowire"] = RuntimeError("HTTP 503")
+
+    def fail(season):
+        raise RuntimeError("roster down")
+
+    monkeypatch.setattr(index_module, "load_gazetteer", fail)
+
+    poll_module.poll(cfg)
+
+    (record,) = read_polls(cfg.news_dir)
+    assert record.feeds["rotowire"] == FeedPoll(error="HTTP 503")
+    assert record.index == IndexRun(error="roster down")
