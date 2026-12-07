@@ -17,6 +17,7 @@ from evals.llm_judge.report import report_lines
 from evals.llm_judge.scoring import groups, load_scoring
 from evals.core.models import CATEGORIES, Category, EvalSample, ItemLabel, RunMeta, SampleLabels
 from evals.core.pairs import Retrieval, check_seasons, doc_ids, rebuild, render_items, retrieve
+from evals.core.provenance import git_state
 from evals.core.run_store import RunStore, load_samples, samples_path, spec_run_dir, write_samples
 from evals.core.spec import load_spec
 from ffassistant.answering.sources.news import NewsEntry
@@ -288,16 +289,20 @@ def main() -> None:
         write_samples(samples_file, draw_samples(base, spec.week, spec.n, spec.seed, spec.min_ppg))
     samples = load_samples(samples_file)
 
+    commit, dirty = git_state()
     meta = RunMeta(
         samples=str(samples_file),
         configs=overrides,
         judge_model=base.llm.judge_model,
         rubric_version=RUBRIC_VERSION,
+        commit=commit,
+        dirty=dirty,
     )
     judge = LLMJudge(cfgs, meta, get_llm_client(base.llm))
     labels = judge.run(samples, run_dir, sync=args.sync, workers=args.workers)
     print()
-    print("\n".join(report_lines(labels, meta, load_scoring())))
+    # The stored meta, so a resumed run reports the commit it was created at.
+    print("\n".join(report_lines(labels, RunStore.open(run_dir).meta, load_scoring())))
     if spec.recheck:
         recheck = judge.recheck(samples, run_dir, spec.recheck, sync=args.sync, workers=args.workers)
         print("\n".join(recheck_lines(recheck)))

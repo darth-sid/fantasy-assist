@@ -209,6 +209,10 @@ ties and its mean score under every file, to show whether the result depends on
 the weights. Changing a spec's configs means a new spec name; a run refuses to
 resume with different configs.
 
+The report's header shows the git commit the run was created at, with a warning
+if the working tree had uncommitted changes then (a run made before this was
+recorded says "commit unknown").
+
 The hand checks narrow down a wrong outcome:
 
 - `agreement` shows one item at a time the way the judge saw it; press `1`-`5`

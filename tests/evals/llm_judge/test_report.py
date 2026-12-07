@@ -106,3 +106,18 @@ def test_sensitivity_table_has_a_column_per_scoring_file():
     assert lines[1].split() == ["scoring.yaml", "alt.yaml"]
     assert lines[2].split() == ["b", "0%", "of", "1,", "mean", "-0.50", "100%", "of", "1,", "mean", "2.00"]
     assert len(lines) == 3  # the baseline has no row
+
+
+def test_report_header_prints_the_commit_and_warns_when_dirty():
+    clean = META.model_copy(update={"commit": "a" * 40, "dirty": False})
+    dirty = META.model_copy(update={"commit": "b" * 40, "dirty": True})
+
+    assert "  commit " + "a" * 12 in report_lines([], clean, SCORING)
+    lines = report_lines([], dirty, SCORING)
+    assert "  commit " + "b" * 12 + " + uncommitted changes" in lines
+    assert any(line.startswith("  WARNING: the working tree had uncommitted changes") for line in lines)
+    assert not any("WARNING" in line for line in report_lines([], clean, SCORING))
+
+
+def test_a_run_without_provenance_says_commit_unknown():
+    assert "  commit unknown" in report_lines([], META, SCORING)

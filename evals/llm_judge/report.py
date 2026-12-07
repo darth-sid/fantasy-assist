@@ -45,6 +45,19 @@ def _distribution_lines(judged: list[SampleLabels], names: list[str], scoring: S
     return lines
 
 
+def provenance_lines(meta: RunMeta) -> list[str]:
+    """The commit the run was created at, and a warning if the working tree had uncommitted changes."""
+    if meta.commit is None:
+        return ["  commit unknown"]
+    if not meta.dirty:
+        return [f"  commit {meta.commit[:12]}"]
+    return [
+        f"  commit {meta.commit[:12]} + uncommitted changes",
+        "  WARNING: the working tree had uncommitted changes when this run was created, "
+        "so the commit alone doesn't reproduce it",
+    ]
+
+
 def report_lines(labels: list[SampleLabels], meta: RunMeta, scoring: Scoring, full: bool = False) -> list[str]:
     """Each config against the baseline (the first), or with full every pair of configs; each config's
     score distribution; and how many items of each category each config retrieved."""
@@ -55,6 +68,7 @@ def report_lines(labels: list[SampleLabels], meta: RunMeta, scoring: Scoring, fu
         f"Results ({len(labels)} samples, judge {meta.judge_model}, rubric {meta.rubric_version}, "
         f"baseline {baseline}):",
         f"  identical across every config (not sent to the judge): {len(labels) - len(judged)}",
+        *provenance_lines(meta),
     ]
     pairs = list(combinations(names, 2)) if full else [(baseline, name) for name in names[1:]]
     outcomes = [_outcomes(labels, second, first, scoring) for first, second in pairs]

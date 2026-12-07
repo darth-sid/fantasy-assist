@@ -156,7 +156,8 @@ it (no shared contracts module).
   (override files or inline overrides; the first is the baseline). Its run is
   `evals/data/runs/<name>/`: `meta.json` (`RunMeta`: the configs' override data, samples
   path, judge model from the base config's `llm.judge_model`, and `rubric_version`, a hash
-  of the rubric and categories), `samples.jsonl` (drawn once), `labels.jsonl`, plus
+  of the rubric and categories, plus the git `commit` and whether the tree was `dirty` when the
+  run was created, which the report prints), `samples.jsonl` (drawn once), `labels.jsonl`, plus
   `agreement.jsonl` / `approval.jsonl` from the hand checks. `run_store.py` owns every path;
   `tui.py` (key prompts) knows nothing about judging.
 - `compare.py`: blind human A/B of two override configs, one pick per sample with the arrow
@@ -242,7 +243,7 @@ The answer's system prompt tells it to:
   for good. `python -m evals.coverage --week W` shows gaps before choosing an eval week;
   amber marks polls where every listed item was new.
 - Eval runs refuse to resume under a different `RunMeta` (configs, samples, judge model,
-  rubric). An edited override file or rubric means a new run directory. A provider batch in
+  rubric; not the commit, which stays the one the run was created at). An edited override file or rubric means a new run directory. A provider batch in
   flight is recorded in `<run>/batch_id`; a mismatched fingerprint raises, so delete it to
   resubmit.
 - Known leaks into frozen evals: the injury report isn't timestamped, so a later
@@ -379,6 +380,8 @@ The answer's system prompt tells it to:
 - Agreement checks draw only items some list lacks — an item in every list cancels in
   scoring, so it can't change an outcome.
 - Recheck (re-label with a fresh shuffle) is the judge reliability number.
+- Runs record the git commit and whether the tree was dirty — a result only reproduces with
+  the code that made it; the report warns when it was dirty, and older runs read "commit unknown".
 - Hand checks split by what can make an outcome wrong: agreement is blind and per item,
   approval is per player with labels and scores — so a wrong outcome can be traced to labels
   or to scoring.

@@ -31,6 +31,8 @@ class RunMeta(BaseModel):
     configs: dict[str, dict[str, Any]]  # name -> the overrides merged over the base config, in order
     judge_model: str | None = None  # set for LLM-judged runs
     rubric_version: str | None = None  # hash of the judge's rubric and categories, LLM runs only
+    commit: str | None = None  # git HEAD when the run was created; None if unknown (older runs)
+    dirty: bool | None = None  # whether the working tree had uncommitted changes then
 
 
 class Judgment(BaseModel):

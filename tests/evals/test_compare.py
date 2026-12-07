@@ -25,6 +25,7 @@ def test_run_directory_holds_meta_once_and_judgments_without_configs(monkeypatch
 
     assert json.loads((tmp_path / "run" / "meta.json").read_text()) == {
         "samples": "s.jsonl", "configs": {"a.yaml": {}, "b.yaml": {}}, "judge_model": None, "rubric_version": None,
+        "commit": None, "dirty": None,
     }
     line = json.loads((tmp_path / "run" / "judgments.jsonl").read_text().splitlines()[0])
     assert line == {

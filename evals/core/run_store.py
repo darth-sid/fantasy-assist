@@ -23,6 +23,7 @@ _AGREEMENTS = "agreement.jsonl"
 _APPROVALS = "approval.jsonl"
 _BATCH = "batch_id"
 _SAMPLES = "samples.jsonl"
+_PROVENANCE = {"commit", "dirty"}  # where the run was made, not what it compares
 RUNS_DIR = REPO_ROOT / "evals" / "data" / "runs"
 
 
@@ -71,10 +72,11 @@ class RunStore:
 
     @classmethod
     def create(cls, run_dir: Path, meta: RunMeta) -> RunStore:
-        """Starts a run, or resumes one; raises if the existing run compares something else."""
+        """Starts a run, or resumes one (keeping its recorded commit); raises if the existing run compares
+        something else."""
         if (run_dir / _META).exists():
             store = cls.open(run_dir)
-            if store.meta != meta:
+            if store.meta.model_dump(exclude=_PROVENANCE) != meta.model_dump(exclude=_PROVENANCE):
                 raise ValueError(f"{run_dir} is a run of {store.meta}; use a new run directory")
             return store
         run_dir.mkdir(parents=True, exist_ok=True)
