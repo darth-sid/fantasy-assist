@@ -209,6 +209,11 @@ ties and its mean score under every file, to show whether the result depends on
 the weights. Changing a spec's configs means a new spec name; a run refuses to
 resume with different configs.
 
+The recheck compares a fresh labeling with the stored one: category agreement,
+grouping agreement over every pair of items (inflated, since most pairs are never
+grouped), and link agreement, the informative one: of the item pairs grouped
+together in either labeling, the share grouped together in both.
+
 The report's header shows the git commit the run was created at, with a warning
 if the working tree had uncommitted changes then (a run made before this was
 recorded says "commit unknown").

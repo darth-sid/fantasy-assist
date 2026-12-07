@@ -179,7 +179,9 @@ it (no shared contracts module).
     `opponent_defense`, `game_context`, `unrelated`), `same_as` (the same news from another
     outlet or wording; a later update on the same subject isn't), and a reason, and says to
     judge who matters from the starters block, not memory. `recheck` re-labels a few
-    samples with a fresh shuffle (its batch isn't resumable).
+    samples with a fresh shuffle (its batch isn't resumable) and reports category agreement,
+    grouping agreement over every item pair, and link agreement: of the pairs grouped
+    together in either labeling, the share grouped in both.
   - `scoring.py`: per list, weight x 0.5 ^ (age / half-life) for positive weights (negative
     ones don't decay), the best item per `same_as` group (resolved transitively), plus
     `redundancy_penalty` per repeat; full lists are scored, so shared items cancel; a tie is
@@ -379,7 +381,8 @@ The answer's system prompt tells it to:
   interrupted batch resumes.
 - Agreement checks draw only items some list lacks — an item in every list cancels in
   scoring, so it can't change an outcome.
-- Recheck (re-label with a fresh shuffle) is the judge reliability number.
+- Recheck (re-label with a fresh shuffle) is the judge reliability number; link agreement is
+  the grouping figure to read, since most item pairs are never grouped and inflate the pair-level rate.
 - Runs record the git commit and whether the tree was dirty — a result only reproduces with
   the code that made it; the report warns when it was dirty, and older runs read "commit unknown".
 - Hand checks split by what can make an outcome wrong: agreement is blind and per item,

@@ -141,6 +141,8 @@ class Recheck:
     same_category: int = 0
     item_pairs: int = 0
     same_grouping: int = 0  # both labelings put the two items in one group, or both kept them apart
+    linked_either: int = 0  # item pairs grouped together in at least one labeling
+    linked_both: int = 0  # ... in both
 
 
 def label_agreement(labelings: list[tuple[SampleLabels, SampleLabels]]) -> Recheck:
@@ -155,7 +157,10 @@ def label_agreement(labelings: list[tuple[SampleLabels, SampleLabels]]) -> Reche
         old_group, new_group = groups(stored.items), groups(fresh.items)
         for x, y in combinations(shared, 2):
             result.item_pairs += 1
-            result.same_grouping += (old_group[x] == old_group[y]) == (new_group[x] == new_group[y])
+            was, now = old_group[x] == old_group[y], new_group[x] == new_group[y]
+            result.same_grouping += was == now
+            result.linked_either += was or now
+            result.linked_both += was and now
     return result
 
 
@@ -170,6 +175,13 @@ def recheck_lines(recheck: Recheck) -> list[str]:
             f"  grouping agreement: {recheck.same_grouping / recheck.item_pairs:.0%} "
             f"of {recheck.item_pairs} item pairs"
         )
+        if recheck.linked_either:
+            lines.append(
+                f"  link agreement (the informative one): {recheck.linked_both / recheck.linked_either:.0%} "
+                f"of {recheck.linked_either} item pairs grouped together in either labeling"
+            )
+        else:
+            lines.append("  link agreement: no items were grouped together in either labeling")
     return lines
 
 

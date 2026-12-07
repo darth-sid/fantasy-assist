@@ -221,12 +221,37 @@ def test_label_agreement_counts_categories_and_item_pairs():
     result = label_agreement([(stored, fresh)])
 
     # Item 3 changed category; the 1-2 group was split, while 1-3 and 2-3 stayed apart.
-    assert result == Recheck(pairs=1, items=3, same_category=2, item_pairs=3, same_grouping=2)
+    assert result == Recheck(
+        pairs=1, items=3, same_category=2, item_pairs=3, same_grouping=2, linked_either=1, linked_both=0
+    )
     assert recheck_lines(result) == [
         "Recheck (1 pairs re-labeled):",
         "  category agreement: 67% of 3 items",
         "  grouping agreement: 67% of 3 item pairs",
+        "  link agreement (the informative one): 0% of 1 item pairs grouped together in either labeling",
     ]
+
+
+def test_link_agreement_is_shared_links_over_links_in_either_labeling():
+    shown = ["1", "2", "3", "4"]
+    cats = ["unrelated"] * 4
+    stored = _labels(shown, cats, {"2": "1", "4": "3"})  # links 1-2 and 3-4
+    fresh = _labels(shown, cats, {"2": "1", "3": "1"})  # groups 1-2-3: links 1-2, 1-3, 2-3
+
+    result = label_agreement([(stored, fresh)])
+
+    assert (result.linked_either, result.linked_both) == (4, 1)
+    assert "  link agreement (the informative one): 25% of 4 item pairs grouped together in either labeling" in (
+        recheck_lines(result)
+    )
+
+
+def test_link_agreement_without_any_links_says_so():
+    shown = ["1", "2"]
+
+    result = label_agreement([(_labels(shown, ["unrelated"] * 2), _labels(shown, ["unrelated"] * 2))])
+
+    assert recheck_lines(result)[-1] == "  link agreement: no items were grouped together in either labeling"
 
 
 def _recheck_setup(monkeypatch, tmp_path):
