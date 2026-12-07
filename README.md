@@ -247,5 +247,5 @@ No test touches the network or loads the real embedding model.
 
 ## More
 
-[CLAUDE.md](CLAUDE.md) has the design, structure, and decision log;
+[CLAUDE.md](CLAUDE.md) has the design, structure, and decisions;
 [API_CONTEXT.md](API_CONTEXT.md) is the nflreadpy reference.
